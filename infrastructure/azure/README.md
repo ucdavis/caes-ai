@@ -109,12 +109,18 @@ Secrets and preserves existing values. It does not deploy Azure resources.
 | `OPENAI_API_KEY` | Secret | Required provider credential, supplied by the service owner |
 | `OPENAI_DEFAULT_MODEL` | Optional variable | Defaults to the server's `gpt-5.6-luna` model |
 | `OPENAI_ALLOWED_MODELS` | Optional variable | Comma-separated allowlist, defaults to the default model |
+| `OPENAI_BASE_URL` | Optional variable | OpenAI API base URL. Leave empty for `https://api.openai.com/v1`. Set `https://us.api.openai.com/v1` when the key belongs to a US data residency project, or every chat fails with a provider error. |
+| `CAES_AI_TOOL_TIMEOUT_MS` | Optional variable | Milliseconds to wait for an application tool callback. Leave empty for the server default of 5000. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional variable | Trusted OTLP HTTP/protobuf collector |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional secret | Collector authorization headers |
 | `CAES_AI_GITHUB_MCP_TOKEN` | Optional secret | Fine-grained personal access token with public repository read access only. Leaving it empty keeps GitHub MCP off. |
 
 Providing an OTLP endpoint enables `CAES_AI_OTEL_ENABLED`; leaving it empty keeps
 telemetry export disabled. The server uses HTTP/protobuf for traces and metrics.
+
+A configuration run replaces every app setting with the template's list, so a
+setting added by hand in the portal is removed on the next run. Add new settings
+to the template and this table instead.
 
 The subscription, tenant, resource group and plan are fixed in the workflow and
 templates. They do not accept production targets. Secure Bicep parameters protect

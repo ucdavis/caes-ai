@@ -17,6 +17,8 @@ for (const [parameter, variable] of Object.entries({
   otelEndpoint: 'OTEL_EXPORTER_OTLP_ENDPOINT',
   otelHeaders: 'OTEL_EXPORTER_OTLP_HEADERS',
   githubMcpToken: 'CAES_AI_GITHUB_MCP_TOKEN',
+  openAiBaseUrl: 'OPENAI_BASE_URL',
+  toolTimeoutMs: 'CAES_AI_TOOL_TIMEOUT_MS',
 })) {
   if (process.env[variable]) parameters[parameter] = { value: process.env[variable] };
 }

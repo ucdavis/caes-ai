@@ -99,6 +99,7 @@ Compose supplies development-only fallback application credentials. It does not 
 | `DATABASE_URL` | central + admin CLI | PostgreSQL connection string; local development uses the Docker database on port 54329 |
 | `CAES_AI_POSTGRES_PASSWORD` | Compose | Optional override for the local PostgreSQL container password |
 | `OPENAI_API_KEY` | central | Provider credential; never sent to an application |
+| `OPENAI_BASE_URL` | central | Optional OpenAI API base URL, read by the OpenAI SDK. Unset uses `https://api.openai.com/v1`; a key from a US data residency project needs `https://us.api.openai.com/v1` |
 | `OPENAI_DEFAULT_MODEL` / `OPENAI_ALLOWED_MODELS` | central | Back-compatible default and central concrete-model allowlist |
 | `CAES_AI_MODEL_PROFILE_DEFAULT` / `CAES_AI_MODEL_PROFILE_FAST` / `CAES_AI_MODEL_PROFILE_DEEP` | central | Stable model selectors resolved to concrete model names |
 | `CAES_AI_MAX_REASONING_EFFORT` | central | Global reasoning ceiling |
@@ -108,6 +109,7 @@ Compose supplies development-only fallback application credentials. It does not 
 | `CAES_AI_ALLOW_INSECURE_CALLBACKS` | central + admin/local setup | Development-only override for HTTP callback destinations such as Docker's internal service URL |
 | `CAES_AI_SESSION_TTL_MS` / `CAES_AI_SESSION_SWEEP_INTERVAL_MS` | central | Session lifetime and expired-session cleanup interval |
 | `CAES_AI_MAX_ACTIVE_SESSIONS` / `CAES_AI_MAX_SESSIONS_PER_APPLICATION` | central | Global and per-application active-session limits backed by PostgreSQL |
+| `CAES_AI_TOOL_TIMEOUT_MS` | central | Milliseconds to wait for an application tool callback; defaults to 5000 |
 | `CAES_AI_PROVIDER_RETRY_ATTEMPTS` / `CAES_AI_PROVIDER_RETRY_BASE_DELAY_MS` | central | Bounded pre-output retry count and exponential-backoff base |
 | `CAES_AI_GITHUB_MCP_TOKEN` | central | Optional read-only GitHub token. Unset leaves GitHub MCP off, and a session that requests it fails with `mcp_server_not_configured` |
 | `CAES_AI_OTEL_ENABLED` | central | Explicitly enables OTLP trace and metric export; defaults to `false` |

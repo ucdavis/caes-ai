@@ -21,6 +21,10 @@ param otelHeaders string = ''
 @secure()
 @description('Fine-grained token with public repository read access. Empty leaves GitHub MCP off.')
 param githubMcpToken string = ''
+@description('OpenAI API base URL. Empty uses https://api.openai.com/v1. A key from a US data residency project needs https://us.api.openai.com/v1.')
+param openAiBaseUrl string = ''
+@description('Milliseconds to wait for an application tool callback. Empty uses the server default of 5000.')
+param toolTimeoutMs string = ''
 
 // This template deliberately cannot provision production or modify the shared plan.
 var guardPassed = subscription().subscriptionId == '105dede4-4731-492e-8c28-5121226319b0' && tenant().tenantId == 'a8046f64-66c0-4f00-9046-c8daf92ff62b' && resourceGroup().name == 'rg-caes-ai-test'
@@ -67,6 +71,8 @@ resource webApp 'Microsoft.Web/sites@2024-11-01' = if (guardPassed) {
         { name: 'CAES_AI_CALLBACK_ISSUER', value: 'https://${webAppName}.azurewebsites.net' }
         { name: 'CAES_AI_CALLBACK_SIGNING_KEYS_JSON', value: callbackSigningKeysJson }
         { name: 'OPENAI_API_KEY', value: openAiApiKey }
+        { name: 'OPENAI_BASE_URL', value: openAiBaseUrl }
+        { name: 'CAES_AI_TOOL_TIMEOUT_MS', value: toolTimeoutMs }
         { name: 'CAES_AI_GITHUB_MCP_TOKEN', value: githubMcpToken }
         { name: 'OPENAI_DEFAULT_MODEL', value: defaultModel }
         { name: 'OPENAI_ALLOWED_MODELS', value: allowedModels }
