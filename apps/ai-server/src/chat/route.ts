@@ -75,6 +75,8 @@ async function* versionChatStream(
 
 async function* validateChatStream(stream: AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
   for await (const chunk of stream) {
+    // Encrypted reasoning is replayed server-side within a run and never reaches the browser.
+    if (chunk.type === EventType.REASONING_ENCRYPTED_VALUE) continue;
     yield toChatWireEvent(chunk) as StreamChunk;
   }
 }

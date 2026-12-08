@@ -1,4 +1,4 @@
-import type { StreamChunk } from "@tanstack/ai";
+import { EventType, type StreamChunk } from "@tanstack/ai";
 import {
   chatStreamEventTypes,
   currentProtocolVersion,
@@ -54,6 +54,14 @@ export function toChatWireEvent(chunk: StreamChunk): ChatStreamEvent {
     // The provider retains its Responses item ID internally. Existing v1 clients
     // replay tool calls by call ID and do not accept this provider-only field.
     delete metadata.itemId;
+  } else if (chunk.type === EventType.STEP_STARTED || chunk.type === EventType.STEP_FINISHED) {
+    // The provider replays reasoning from these fields; the signature holds encrypted reasoning.
+    const tanstack = record(metadata.tanstack);
+    if (tanstack) {
+      const remaining = { ...tanstack };
+      for (const field of ["stepId", "stepType", "content", "signature"]) delete remaining[field];
+      metadata.tanstack = remaining;
+    }
   } else if (chunk.type === "TOOL_CALL_END") {
     const tanstack = record(metadata.tanstack);
     const names = [wire.toolName, wire.toolCallName, tanstack?.toolName, tanstack?.toolCallName]
