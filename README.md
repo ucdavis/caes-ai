@@ -61,8 +61,9 @@ package, AI server, Todo frontend and E2E tests. Keep dependencies before their
 consumers when adding a workspace. Internal package dependencies use normal
 version ranges, and npm links matching local workspaces during installation.
 
-The npm override keeps `@tanstack/openai-base` at the previously tested 0.10.8.
-Version 0.10.10 requires TanStack AI 0.53, beyond the current 0.52 provider contract.
+The npm override keeps `@tanstack/openai-base` at 0.10.9, the first version that
+replays reasoning items before tool calls. Version 0.10.10 requires TanStack AI
+0.53, beyond the current 0.52 provider contract.
 Update that override with the TanStack AI packages when upgrading the provider.
 The root esbuild development dependency supplies Vite's build peer; Drizzle keeps
 its older esbuild dependency separately.

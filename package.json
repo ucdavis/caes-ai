@@ -61,6 +61,6 @@
     "tests/e2e"
   ],
   "overrides": {
-    "@tanstack/openai-base": "0.10.8"
+    "@tanstack/openai-base": "0.10.9"
   }
 }
