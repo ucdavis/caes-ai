@@ -1,8 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { Writable } from "node:stream";
+
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { buildApp } from "../src/app.js";
+import { StaticApplicationRegistry } from "./helpers/static-application-registry.js";
 import { ApplicationAdminService } from "../src/applications/admin.js";
 import { bootstrapApplication } from "../scripts/dev/application-bootstrap.js";
 import { PostgresApplicationRegistry } from "../src/applications/registry.js";
@@ -31,6 +35,28 @@ if (!databaseUrl) {
   throw new Error("Set CAES_AI_TEST_DATABASE_URL to an isolated test database. See README.md verification instructions.");
 }
 const database = createDatabase(databaseUrl);
+const config: ServerConfig = {
+  host: "127.0.0.1",
+  port: 0,
+  publicBaseUrl: "https://caes-ai.test",
+  sessionTtlMs: 60_000,
+  sessionSweepIntervalMs: 60_000,
+  maximumActiveSessions: 100,
+  maximumSessionsPerApplication: 10,
+  defaultModel: "test-model",
+  modelProfiles: { default: "test-model" },
+  allowedModels: ["test-model"],
+  maximumReasoningEffort: "high",
+  openAiApiKey: "unused",
+  toolTimeoutMs: 5_000,
+  maximumToolResponseBytes: 256 * 1_024,
+  callbackIssuer: "https://caes-ai.test",
+  callbackTokenTtlMs: 60_000,
+  providerRetryAttempts: 2,
+  providerRetryBaseDelayMs: 0,
+  databaseUrl,
+  githubMcpToken: "synthetic-github-token",
+};
 const createdApplicationIds: string[] = [];
 
 function uniqueApplicationId(): string {
@@ -165,6 +191,36 @@ describe("PostgreSQL application registry", () => {
     expect(await registry.isApplicationEnabled(secondId)).toBe(false);
   });
 
+  it("correlates a PostgreSQL insert failure to its request without exposing query parameters", async () => {
+    // The static registry accepts the key, but the isolated database has no matching parent row.
+    const registry = new StaticApplicationRegistry([{ id: uniqueApplicationId(), apiKey: "PRIVATE_API_KEY",
+      toolCallbackUrl: "https://app.test/tools", allowedOrigins: [], allowedModels: ["test-model"],
+      maximumReasoningEffort: "medium" }]);
+    const logs: string[] = [];
+    const app = buildApp({ config, applicationRegistry: registry, modelProvider: scriptedModelProvider,
+      sessionRepository: new PostgresSessionRepository(database),
+      logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
+    });
+    try {
+      const response = await app.inject({ method: "POST", url: "/v1/sessions",
+        headers: { authorization: "ApiKey PRIVATE_API_KEY", "x-caes-ai-request-id": "db-check-01" },
+        payload: { protocolVersion: 1, userReference: "PRIVATE_USER", contextToken: "PRIVATE_CONTEXT_TOKEN",
+          instructions: "PRIVATE_PROMPT with PRIVATE_PURCHASE_DATA", tools: [],
+          modelPolicy: { requestedModel: null, defaultReasoningEffort: "low", maximumReasoningEffort: "medium",
+            allowPerTurnOverride: false } },
+      });
+      expect(response.statusCode).toBe(500);
+      expect(response.json().error.code).toBe("internal_error");
+      const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
+      expect(entries).toContainEqual(expect.objectContaining({
+        reqId: "db-check-01", operation: "sessions.insert", databaseCode: "23503",
+      }));
+      expect(response.body + logs.join("")).not.toMatch(/PRIVATE_|insert into|assistant_sessions|postgresql:\/\//i);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("persists restart-safe sessions and content-free operational metadata", async () => {
     const id = uniqueApplicationId();
     createdApplicationIds.push(id);
@@ -181,28 +237,6 @@ describe("PostgreSQL application registry", () => {
       .authenticate(key.apiKey);
     expect(application).toBeDefined();
 
-    const config: ServerConfig = {
-      host: "127.0.0.1",
-      port: 0,
-      publicBaseUrl: "https://caes-ai.test",
-      sessionTtlMs: 60_000,
-      sessionSweepIntervalMs: 60_000,
-      maximumActiveSessions: 100,
-      maximumSessionsPerApplication: 10,
-      defaultModel: "test-model",
-      modelProfiles: { default: "test-model" },
-      allowedModels: ["test-model"],
-      maximumReasoningEffort: "high",
-      openAiApiKey: "unused",
-      toolTimeoutMs: 5_000,
-      maximumToolResponseBytes: 256 * 1_024,
-      callbackIssuer: "https://caes-ai.test",
-      callbackTokenTtlMs: 60_000,
-      providerRetryAttempts: 2,
-      providerRetryBaseDelayMs: 0,
-      databaseUrl,
-      githubMcpToken: "synthetic-github-token",
-    };
     const repository = new PostgresSessionRepository(database);
     const firstProcess = new SessionStore(config, scriptedModelProvider, undefined, repository);
     const created = await firstProcess.create(application!, {
