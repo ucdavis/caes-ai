@@ -301,23 +301,23 @@ export function registerChatRoute(
     async (request, reply) => {
       reply.header(caesAiProtocolVersionHeader, String(currentProtocolVersion));
       const token = parseSessionToken(request.headers.authorization);
-      const session = token
+      const stored = token
         ? await sessions.authenticate(request.params.sessionId, token)
         : undefined;
-      if (!session) {
+      if (!stored) {
         return reply
           .status(401)
           .send(publicError("invalid_session_token", "The assistant session is invalid or expired."));
       }
       const origin = request.headers.origin;
-      if (origin && !session.application.allowedOrigins.includes(origin)) {
+      if (origin && !stored.application.allowedOrigins.includes(origin)) {
         return reply.status(403).send(publicError(
           "origin_not_allowed",
           "This browser origin is not allowed for the assistant session.",
         ));
       }
       try {
-        if (!await applicationRegistry.isApplicationEnabled(session.application.id)) {
+        if (!await applicationRegistry.isApplicationEnabled(stored.application.id)) {
           return reply
             .status(401)
             .send(publicError("invalid_session_token", "The assistant session is invalid or expired."));
@@ -331,6 +331,7 @@ export function registerChatRoute(
         ));
       }
 
+      const session = sessions.prepareForChat(stored, request.log);
       const requestVersion = request.headers[caesAiProtocolVersionHeader];
       const bodyVersion = (request.body as { protocolVersion?: unknown } | null)
         ?.protocolVersion;

@@ -103,7 +103,6 @@ export function buildApp({
     modelProvider,
     now,
     sessionRepository,
-    (applicationId, toolManifestHash) => app.log.info({ applicationId, toolManifestHash }, "Tool manifest compiled"),
   );
   app.setErrorHandler((error, request, reply) => {
     const code = (error as { code?: string }).code;
@@ -124,10 +123,8 @@ export function buildApp({
       status >= 500));
   });
   const sessionSweep = setInterval(
-    () => void sessions.removeExpired().catch((error: unknown) =>
-      app.log.warn({ errorCode: "session_cleanup_failed",
-        ...(error instanceof DatabaseOperationError ? error.fields : {}),
-      }, "Expired session cleanup failed")),
+    () => void sessions.removeExpired().catch(() =>
+      app.log.warn({ errorCode: "session_cleanup_failed" }, "Expired session cleanup failed")),
     config.sessionSweepIntervalMs,
   );
   sessionSweep.unref();
@@ -166,12 +163,11 @@ export function buildApp({
     transport: modelProvider.transport,
   }));
 
-  app.get("/ready", async (request, reply) => {
+  app.get("/ready", async (_request, reply) => {
     try {
       await applicationRegistry.checkHealth();
       return { status: "ready" };
-    } catch (error) {
-      request.log.warn(databaseFailure("applications.checkHealth", error), "Database health check failed");
+    } catch {
       return reply.status(503).send({ status: "unavailable" });
     }
   });
@@ -236,7 +232,7 @@ export function buildApp({
           "The registered tool callback must use HTTPS.",
         ));
       }
-      const created = await sessions.create(application, parsed.data);
+      const created = await sessions.create(application, parsed.data, request.log);
       const response: SessionCreationResponse = {
         protocolVersion: currentProtocolVersion,
         sessionId: created.record.id,

@@ -13,6 +13,7 @@ import type {
   SessionCreationRequest,
 } from "@ucdavis/caes-ai-protocol";
 import { compileToolSchema } from "@ucdavis/caes-ai-protocol";
+import type { FastifyBaseLogger } from "fastify";
 
 import type { RegisteredApplication } from "./applications/registry.js";
 import type { ServerConfig } from "./config.js";
@@ -112,12 +113,12 @@ export class SessionStore {
     private readonly modelProvider: Pick<ModelProvider, "supportedReasoningEfforts">,
     private readonly now: () => Date = () => new Date(),
     private readonly repository: SessionRepository = new InMemorySessionRepository(),
-    private readonly onManifestCompiled?: (applicationId: string, toolManifestHash: string) => void,
   ) {}
 
   async create(
     application: RegisteredApplication,
     request: SessionCreationRequest,
+    log?: FastifyBaseLogger,
   ): Promise<CreatedSession> {
     await this.removeExpired();
     if (await this.activeSessionCount() >= this.config.maximumActiveSessions) {
@@ -163,7 +164,7 @@ export class SessionStore {
 
     const modelPolicy = this.#resolveModelPolicy(application, request);
     const toolManifestHash = hashManifest(request.tools);
-    const tools = this.#compiledTools(application.id, toolManifestHash, request.tools);
+    const tools = this.#compiledTools(application.id, toolManifestHash, request.tools, log);
 
     const createdAt = this.now();
     const expiresAt = new Date(createdAt.getTime() + this.config.sessionTtlMs);
@@ -194,7 +195,7 @@ export class SessionStore {
   async authenticate(
     sessionId: string,
     accessToken: string,
-  ): Promise<SessionRecord | undefined> {
+  ): Promise<StoredSession | undefined> {
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)) return undefined;
     const stored = await databaseOperation("sessions.find", this.repository.find(sessionId));
     if (!stored || stored.expiresAt <= this.now()) {
@@ -202,11 +203,20 @@ export class SessionStore {
     }
 
     const candidate = hashSecret(accessToken);
-    return timingSafeEqual(candidate, stored.tokenHash) ? this.#toRecord(stored) : undefined;
+    return timingSafeEqual(candidate, stored.tokenHash) ? stored : undefined;
+  }
+
+  prepareForChat(stored: StoredSession, log: FastifyBaseLogger): SessionRecord {
+    return {
+      ...stored,
+      application: deepFreeze(structuredClone(stored.application)),
+      tools: this.#compiledTools(stored.application.id, stored.toolManifestHash, stored.tools, log),
+      modelPolicy: deepFreeze(structuredClone(stored.modelPolicy)),
+    };
   }
 
   async removeExpired(): Promise<void> {
-    await databaseOperation("sessions.removeExpired", this.repository.removeExpired(this.now()));
+    await this.repository.removeExpired(this.now());
   }
 
   async activeSessionCount(): Promise<number> {
@@ -285,7 +295,12 @@ export class SessionStore {
     };
   }
 
-  #compiledTools(applicationId: string, hash: string, manifests: ApplicationToolManifest[]): readonly CompiledTool[] {
+  #compiledTools(
+    applicationId: string,
+    hash: string,
+    manifests: ApplicationToolManifest[],
+    log?: FastifyBaseLogger,
+  ): readonly CompiledTool[] {
     if (manifests.length === 0) return [];
     const key = `${applicationId}:${hash}`;
     const cached = this.#compiledManifests.get(key);
@@ -321,17 +336,8 @@ export class SessionStore {
       this.#compiledManifests.set(key, tools);
       this.#cachedToolCount += tools.length;
     }
-    this.onManifestCompiled?.(applicationId, hash);
+    log?.info({ applicationId, toolManifestHash: hash }, "Tool manifest compiled");
     return tools;
-  }
-
-  #toRecord(stored: StoredSession): SessionRecord {
-    return {
-      ...stored,
-      application: deepFreeze(structuredClone(stored.application)),
-      tools: this.#compiledTools(stored.application.id, stored.toolManifestHash, stored.tools),
-      modelPolicy: deepFreeze(structuredClone(stored.modelPolicy)),
-    };
   }
 }
 

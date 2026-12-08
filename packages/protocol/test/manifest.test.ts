@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import Ajv2020 from "ajv/dist/2020.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 
 import {
@@ -8,6 +8,7 @@ import {
   chatStreamEventSchema,
   currentProtocolVersion,
   caesAiErrorResponseSchema,
+  compileToolSchema,
   sessionCreationResponseSchema,
   sessionCreationRequestSchema,
   toolExecutionRequestSchema,
@@ -16,12 +17,6 @@ import {
 } from "../src/index.js";
 
 const fixtureDirectory = new URL("../../../contracts/v1/fixtures/", import.meta.url);
-
-interface ProtocolSchemaValidator {
-  errors: unknown;
-  addSchema: (schema: Record<string, unknown>) => void;
-  validate: (schema: string, data: unknown) => boolean;
-}
 
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(new URL(name, fixtureDirectory), "utf8"));
@@ -40,6 +35,30 @@ describe("dynamic application tool manifest", () => {
       allowPerTurnOverride: true,
     },
   };
+
+  it("discards Ajv errors between calls to a reusable tool validator", () => {
+    const compile = vi.spyOn(Ajv2020.prototype, "compile");
+    try {
+      const metaSchema = "https://json-schema.org/draft/2020-12/schema";
+      const schema = {
+        $id: "https://schemas.test/validate-result",
+        type: "object",
+        properties: { result: { $ref: metaSchema } },
+      };
+      const validate = compileToolSchema(schema);
+      const compiler = compile.mock.contexts[0] as Ajv2020;
+      expect(validate({ result: { properties: { privateField: 5 } } })).toBe(false);
+      expect(compiler.getSchema(schema.$id)?.errors).toBeNull();
+      expect(compiler.getSchema(metaSchema)?.errors).toBeNull();
+      expect(validate({ result: { type: "string" } })).toBe(true);
+    } finally {
+      compile.mockRestore();
+    }
+  });
+
+  it("rejects asynchronous schemas at compilation", () => {
+    expect(() => compileToolSchema({ type: "object", $async: true })).toThrow();
+  });
 
   it("accepts an application-owned read tool without a callback URL", () => {
     const result = sessionCreationRequestSchema.safeParse({
@@ -194,10 +213,7 @@ describe("dynamic application tool manifest", () => {
       new URL("../../../contracts/v1/protocol.schema.json", import.meta.url),
       "utf8",
     )) as Record<string, unknown>;
-    const AjvConstructor = Ajv2020 as unknown as new (
-      options: Record<string, unknown>,
-    ) => ProtocolSchemaValidator;
-    const ajv = new AjvConstructor({ strict: true, allErrors: true });
+    const ajv = new Ajv2020({ strict: true, allErrors: true });
     (addFormats as unknown as (instance: typeof ajv) => unknown)(ajv);
     ajv.addSchema(protocolSchema);
 

@@ -25,10 +25,10 @@ import {
   PostgresSessionRepository,
 } from "../src/persistence/session-repository.js";
 import { PostgresOperationalStore } from "../src/persistence/operational-store.js";
-import { SessionStore } from "../src/sessions.js";
+import { startLocalMcpServer } from "./helpers/local-mcp-server.js";
 import { scriptedModelProvider } from "./helpers/scripted-model-provider.js";
 import type { ServerConfig } from "../src/config.js";
-import { currentProtocolVersion } from "@ucdavis/caes-ai-protocol";
+import { caesAiProtocolVersionHeader, currentProtocolVersion, type SessionCreationResponse } from "@ucdavis/caes-ai-protocol";
 
 const databaseUrl = process.env.CAES_AI_TEST_DATABASE_URL;
 if (!databaseUrl) {
@@ -233,13 +233,11 @@ describe("PostgreSQL application registry", () => {
       allowedModels: ["test-model"],
       maximumReasoningEffort: "medium",
     });
-    const application = await new PostgresApplicationRegistry(database)
-      .authenticate(key.apiKey);
-    expect(application).toBeDefined();
-
     const repository = new PostgresSessionRepository(database);
-    const firstProcess = new SessionStore(config, scriptedModelProvider, undefined, repository);
-    const created = await firstProcess.create(application!, {
+    const options = { config, applicationRegistry: new PostgresApplicationRegistry(database),
+      sessionRepository: repository, modelProvider: scriptedModelProvider };
+    const firstProcess = buildApp(options);
+    const request = {
       protocolVersion: currentProtocolVersion,
       userReference: "person-123",
       contextToken: "signed-context-token",
@@ -251,29 +249,53 @@ describe("PostgreSQL application registry", () => {
         allowPerTurnOverride: true,
       },
       tools: [{
-        name: "read_items", description: "Read items.", execution: "server", risk: "read", needsApproval: false,
+        name: "read_items", description: "Read items.", execution: "client", risk: "read", needsApproval: false,
         inputSchema: { $id: "https://schemas.test/restart", type: "object" },
         dataSchema: { $id: "https://schemas.test/restart", type: "object" },
       }],
       mcpServers: ["github"],
-    });
-    const secondProcess = new SessionStore(config, scriptedModelProvider, undefined, repository);
-    const restored = await secondProcess.authenticate(
-      created.record.id,
-      created.accessToken,
-    );
-    expect(restored?.id).toBe(created.record.id);
+    };
+    let session: SessionCreationResponse;
+    try {
+      const response = await firstProcess.inject({ method: "POST", url: "/v1/sessions",
+        headers: { authorization: `ApiKey ${key.apiKey}` }, payload: request });
+      expect(response.statusCode).toBe(201);
+      session = response.json<SessionCreationResponse>();
+    } finally {
+      await firstProcess.close();
+    }
+    const restored = await repository.find(session.sessionId);
     expect(restored?.mcpServers).toEqual(["github"]);
-    expect(restored?.tools[0]?.validateInput({})).toBe(true);
-    expect((await secondProcess.authenticate(created.record.id, created.accessToken))?.tools[0]?.validateData({})).toBe(true);
     expect(restored?.userReferenceHash).toMatch(/^[a-f0-9]{64}$/);
+
+    const github = await startLocalMcpServer();
+    const secondProcess = buildApp({ ...options, githubMcpUrl: github.url });
+    try {
+      for (const [args, data, status] of [["[]", "{}", 400], ["{}", "[]", 400], ["{}", "{}", 200]] as const) {
+        const response = await secondProcess.inject({ method: "POST", url: `/v1/sessions/${session.sessionId}/chat`,
+          headers: { authorization: `Bearer ${session.accessToken}`, [caesAiProtocolVersionHeader]: "1" },
+          payload: { protocolVersion: 1, threadId: "restart-thread", runId: "restart-run", tools: [], context: [],
+            messages: [
+              { id: "call", role: "assistant", toolCalls: [{ id: "read", type: "function",
+                function: { name: "read_items", arguments: args } }] },
+              { id: "result", role: "tool", toolCallId: "read", content: data },
+            ] },
+        });
+        expect(response.statusCode).toBe(status);
+        if (status === 400) expect(response.json().error.code).toBe("invalid_chat_request");
+        else expect(response.body).toContain("RUN_FINISHED");
+      }
+    } finally {
+      await secondProcess.close();
+      await github.close();
+    }
 
     const operations = new PostgresOperationalStore(database);
     const runId = randomUUID();
     await operations.startRun({
       id: runId,
       applicationId: id,
-      sessionId: created.record.id,
+      sessionId: session.sessionId,
       clientRunId: "client-run-1",
       threadId: "thread-1",
       provider: "test",
@@ -292,7 +314,7 @@ describe("PostgreSQL application registry", () => {
     await operations.recordToolCall({
       id: randomUUID(),
       applicationId: id,
-      sessionId: created.record.id,
+      sessionId: session.sessionId,
       runId: "client-run-1",
       toolCallId: "tool-call-1",
       toolName: "read_items",
@@ -306,7 +328,7 @@ describe("PostgreSQL application registry", () => {
     const [storedRun] = await database.db.select().from(assistantRuns)
       .where(eq(assistantRuns.id, runId));
     const [storedTool] = await database.db.select().from(assistantToolCalls)
-      .where(eq(assistantToolCalls.sessionId, created.record.id));
+      .where(eq(assistantToolCalls.sessionId, session.sessionId));
     expect(storedRun).toMatchObject({
       inputTokens: 10,
       outputTokens: 4,
