@@ -10,7 +10,7 @@ import { createAssistantClient } from "../src/client.js";
 
 const config: ServerConfig = {
   host: "127.0.0.1", port: 0, publicBaseUrl: "https://central.test", sessionTtlMs: 1800000,
-  sessionSweepIntervalMs: 60000, maximumActiveSessions: 100, maximumSessionsPerApplication: 10,
+  sessionSweepIntervalMs: 60000,
   defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "low",
   openAiApiKey: "synthetic-unused", toolTimeoutMs: 5000, maximumToolResponseBytes: 262144,
   callbackIssuer: "https://central.test", callbackTokenTtlMs: 60000, providerRetryAttempts: 1,

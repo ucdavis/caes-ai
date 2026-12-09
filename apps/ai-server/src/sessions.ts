@@ -117,23 +117,6 @@ export class SessionStore {
     request: SessionCreationRequest,
     log?: FastifyBaseLogger,
   ): Promise<CreatedSession> {
-    await this.removeExpired();
-    if (await this.activeSessionCount() >= this.config.maximumActiveSessions) {
-      throw new SessionPolicyError(
-        "session_limit_reached",
-        "The service has reached its active session limit.",
-      );
-    }
-    const applicationSessionCount = await databaseOperation(
-      "sessions.countApplicationActive", this.repository.countActive(this.now(), application.id),
-    );
-    if (applicationSessionCount >= this.config.maximumSessionsPerApplication) {
-      throw new SessionPolicyError(
-        "session_limit_reached",
-        "The application has reached its active session limit.",
-      );
-    }
-
     const serializedManifest = JSON.stringify(request.tools);
     if (Buffer.byteLength(serializedManifest) > 64 * 1_024) {
       throw new SessionPolicyError(
@@ -214,10 +197,6 @@ export class SessionStore {
 
   async removeExpired(): Promise<void> {
     await this.repository.removeExpired(this.now());
-  }
-
-  async activeSessionCount(): Promise<number> {
-    return databaseOperation("sessions.countActive", this.repository.countActive(this.now()));
   }
 
   resolveTurnEffort(
@@ -345,8 +324,7 @@ export class SessionPolicyError extends Error {
       | "invalid_tool_manifest"
       | "mcp_server_not_configured"
       | "model_not_allowed"
-      | "reasoning_effort_not_allowed"
-      | "session_limit_reached",
+      | "reasoning_effort_not_allowed",
     message: string,
   ) {
     super(message);

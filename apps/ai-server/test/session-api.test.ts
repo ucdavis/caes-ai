@@ -14,6 +14,7 @@ import {
   chatStreamEventSchema,
 } from "@ucdavis/caes-ai-protocol";
 
+import { loadConfig } from "../src/config.js";
 import { buildApp, type ServerConfig } from "../src/app.js";
 import {
   scriptedModelProvider,
@@ -29,8 +30,6 @@ const config: ServerConfig = {
   publicBaseUrl: "http://localhost:4310",
   sessionTtlMs: 30 * 60 * 1_000,
   sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100,
-  maximumSessionsPerApplication: 10,
   defaultModel: "test-model",
   allowedModels: ["test-model"],
   maximumReasoningEffort: "high",
@@ -105,6 +104,7 @@ describe("session API", () => {
   afterEach(async () => {
     await Promise.all(apps.splice(0).map(async (app) => app.close()));
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it.each([
@@ -400,6 +400,39 @@ describe("session API", () => {
         ] },
     });
   }
+
+  it.each(["CAES_AI_MAX_ACTIVE_SESSIONS", "CAES_AI_MAX_SESSIONS_PER_APPLICATION"])(
+    "admits sessions while others remain valid with legacy %s set to one", async (legacyLimit) => {
+      vi.stubEnv("OPENAI_API_KEY", "unused-test-key");
+      vi.stubEnv("DATABASE_URL", config.databaseUrl);
+      for (const setting of ["OPENAI_DEFAULT_MODEL", "OPENAI_ALLOWED_MODELS", "CAES_AI_MODEL_PROFILE_DEFAULT",
+        "CAES_AI_MODEL_PROFILE_FAST", "CAES_AI_MODEL_PROFILE_DEEP"]) {
+        vi.stubEnv(setting, "test-model");
+      }
+      vi.stubEnv("CAES_AI_MAX_REASONING_EFFORT", "high");
+      vi.stubEnv("CAES_AI_SESSION_TTL_MS", undefined);
+      vi.stubEnv("CAES_AI_ALLOW_INSECURE_CALLBACKS", "true");
+      vi.stubEnv(legacyLimit, "1");
+      let now = new Date("2026-09-01T12:00:00Z");
+      const app = buildApp({ config: loadConfig(), now: () => now, applicationRegistry, modelProvider: scriptedModelProvider });
+      apps.push(app);
+      const first = await openSession(app, []);
+      expect(first.statusCode).toBe(201);
+      const opened = await Promise.all([applicationKey, "other-application-secret"].map(key => openSession(app, [], key)));
+      expect(opened.map(response => response.statusCode)).toEqual([201, 201]);
+      const sessions = [first, ...opened].map(response => response.json<protocol.SessionCreationResponse>());
+      expect(new Set(sessions.map(session => session.sessionId)).size).toBe(3);
+      for (const session of sessions) {
+        expect((await continueChat(app, session, {})).statusCode).toBe(200);
+      }
+      now = new Date("2026-09-01T12:30:00Z");
+      const firstSession = first.json<protocol.SessionCreationResponse>();
+      expect(firstSession.expiresAt).toBe(now.toISOString());
+      const expired = await continueChat(app, firstSession, {});
+      expect(expired.statusCode).toBe(401);
+      expect(expired.json().error.code).toBe("invalid_session_token");
+    },
+  );
 
   it("reuses independent input and output validators across sessions and turns within one application", async () => {
     const compile = vi.spyOn(protocol, "compileToolSchema");

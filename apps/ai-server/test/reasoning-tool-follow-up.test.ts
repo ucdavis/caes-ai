@@ -11,7 +11,6 @@ import { StaticApplicationRegistry } from "./helpers/static-application-registry
 const config: ServerConfig = {
   host: "127.0.0.1", port: 0, publicBaseUrl: "http://localhost:4310",
   sessionTtlMs: 60_000, sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100, maximumSessionsPerApplication: 10,
   defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "medium",
   openAiApiKey: "unused-test-key", toolTimeoutMs: 1_000, maximumToolResponseBytes: 2_048,
   callbackIssuer: "http://caes-ai.test", callbackTokenTtlMs: 60_000,

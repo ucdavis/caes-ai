@@ -1,6 +1,6 @@
 # Architecture review follow-up
 
-Decisions from the review of alpha commit `9dceb26`, updated September 4, 2026.
+Decisions from the review of alpha commit `9dceb26`, updated September 4, 2026. The session admission decision was revisited on December 9.
 These dispositions supersede the original report's recommendations for this repair pass.
 
 | Finding | Disposition |
@@ -14,7 +14,7 @@ These dispositions supersede the original report's recommendations for this repa
 | 7. Schema compiler lifetime | See the [session lifecycle](architecture.md#session-lifecycle) for schema ID isolation, authorization checks and validator reuse. |
 | 8. Client tool validation | Validate arguments and results in the React package; validate client results and their arguments again on the central request boundary before model work. |
 | 9. JWKS failure concurrency | Share refresh work, allow cached-key callbacks during refresh, back off for 30 seconds after failure/unknown-key refresh, bound refresh to two seconds and key age to one hour by default. Successful refresh replaces the full key set, including retirements. |
-| 10. Concurrent session limits | Assessment below; counts remain best-effort under concurrent session creation. |
+| 10. Concurrent session limits | The beta removed the global and per-application session counts after measuring chat activity in TEST. See the [session admission decision](#session-limits-defer-strict-admission-until-it-is-required). |
 | 11. Concurrent migrations | Leave unchanged. The first deployment will use one central instance. |
 | 12. Contract strictness | Define message, event and interrupt shapes, pin retained binding metadata to version 1, validate emitted events, and validate .NET receivers against the embedded contract. Shared positive and negative fixtures exercise both languages. |
 
@@ -41,16 +41,13 @@ deadline, tables, or mutation-outcome recovery flow.
 
 ## Session limits: defer strict admission until it is required
 
-Exact limits require count/reserve/insert to run in one PostgreSQL transaction with
-a stable lock order, such as a global advisory lock followed by application admission.
-The repository interface must expose that atomic operation, and tests must cover
-parallel admission, expired sessions and rollback. A simple global lock serializes
-all session creation; finer locking adds complexity.
+The alpha counted each session against a limit for its full 30-minute lifetime, even if the user closed the tab immediately. It allowed 1,000 unexpired sessions per application and 10,000 across the service. Once a session existed, it could start additional chat runs.
 
-For a small internal beta, retain the current limits as capacity guardrails. Concurrent
-requests can exceed them even in a single process. Strict admission is worth adding
-when the limit becomes a contractual quota or protects a measured resource ceiling.
-No locks or quota subsystem were added in this pass.
+From December 2 to December 9, 2026, at 17:00 UTC on both dates, the TEST database recorded 423 session opens and 2,107 chat runs. Sixty-six sessions had no recorded run by the end of the window. Walter peaked at 80 unexpired sessions. Among runs with an end time, at most five overlapped, all for the same application. Two runs lacked an end time. Two session-open 503s in the retained HTTP logs failed during application authentication, before either count ran.
+
+An isolated PostgreSQL 17 test opened 1,000 sessions from one application without sending a chat. Open 1,001 returned `429 session_limit_reached`. Removing the counts let that open return `201` and reduced a successful backend open from five SQL statements to three. With three concurrent opens and five scripted chat streams, the 95th-percentile pool checkout took less than 0.05 ms in both versions.
+
+The internal beta now admits a valid request from a registered application independently of session count. The two former limit settings, `CAES_AI_MAX_ACTIVE_SESSIONS` and `CAES_AI_MAX_SESSIONS_PER_APPLICATION`, can be removed from deployments. Revisit a per-application limit on simultaneous chats if one application's traffic delays another. [Issue #31](https://github.com/ucdavis/caes-ai/issues/31)
 
 ## Verification
 

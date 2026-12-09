@@ -19,8 +19,6 @@ const config: ServerConfig = {
   publicBaseUrl: "http://localhost:4310",
   sessionTtlMs: 60_000,
   sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100,
-  maximumSessionsPerApplication: 10,
   defaultModel: "test-model",
   allowedModels: ["test-model"],
   maximumReasoningEffort: "high",
@@ -130,27 +128,6 @@ describe("session and model policy", () => {
     const created = await store.create(application(), request);
     now = new Date("2026-09-01T12:02:00Z");
     expect(await store.authenticate(created.record.id, created.accessToken)).toBeUndefined();
-  });
-
-  it("bounds active sessions and releases capacity after expiration", async () => {
-    let now = new Date("2026-09-01T12:00:00Z");
-    const configuration = {
-      ...config,
-      maximumActiveSessions: 1,
-      maximumSessionsPerApplication: 1,
-    };
-    const store = sessionStore(configuration, () => now);
-    await store.create(application(), request);
-
-    await expect(store.create(application(), request)).rejects.toThrowError(
-      /active session limit/,
-    );
-    expect(await store.activeSessionCount()).toBe(1);
-
-    now = new Date("2026-09-01T12:02:00Z");
-    await store.removeExpired();
-    expect(await store.activeSessionCount()).toBe(0);
-    await expect(store.create(application(), request)).resolves.toBeDefined();
   });
 
   it("copies and freezes the manifest at session creation", async () => {

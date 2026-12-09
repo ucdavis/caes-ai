@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildApp, type BuildAppOptions, type ServerConfig } from "../src/app.js";
 import type { OperationalStore } from "../src/persistence/operational-store.js";
+import { collectMetrics } from "./helpers/collected-metrics.js";
+import { OpenAIResponsesProvider } from "../src/providers/model-provider.js";
 import { scriptedModelProvider } from "./helpers/scripted-model-provider.js";
 import { StaticApplicationRegistry } from "./helpers/static-application-registry.js";
 
 const config: ServerConfig = {
   host: "127.0.0.1", port: 0, publicBaseUrl: "http://localhost:4310",
   sessionTtlMs: 60_000, sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100, maximumSessionsPerApplication: 10,
   defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "medium",
   openAiApiKey: "unused-test-key", toolTimeoutMs: 1_000, maximumToolResponseBytes: 2_048,
   callbackIssuer: "http://caes-ai.test", callbackTokenTtlMs: 60_000,
@@ -147,6 +148,59 @@ async function fixture(
 }
 
 describe("chat cancellation over HTTP", () => {
+  it("counts overlapping chat streams and releases each HTTP response on disconnect or finish", async () => {
+    const meter = collectMetrics();
+    const requests: ReturnType<typeof gate>[] = [];
+    try {
+      const test = await fixture("read", { fetchImplementation: async () => {
+        const hold = gate();
+        requests.push(hold);
+        await hold.promise;
+        return new Response(null, { status: 429 });
+      } });
+      const name = "caes_ai.chat.active_streams";
+      const active = (value: number) => [{ attributes: { "caes-ai.application.id": "sample" }, value }];
+      expect(await meter.points(name)).toEqual([]);
+      const first = test.start();
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      const second = test.start();
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      expect(await meter.points(name)).toEqual(active(2));
+      first.client.abort();
+      await test.disconnected.promise;
+      expect(await meter.points(name)).toEqual(active(1));
+      requests.forEach(hold => hold.resolve());
+      await Promise.all([first.completed, second.completed]);
+      expect(await meter.points(name)).toEqual(active(0));
+      expect(await meter.points("caes_ai.provider.rate_limit_responses")).toEqual([]);
+    } finally {
+      await meter.close();
+    }
+  });
+
+  it.each([429, 503])("counts only real upstream HTTP 429 responses across retries (status %i)", async (status) => {
+    const meter = collectMetrics();
+    const providerFetch = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Response.json({ error: { message: "PRIVATE_PROVIDER_MESSAGE 429" } }, { status }));
+    vi.stubGlobal("fetch", providerFetch);
+    try {
+      const test = await fixture("read", { modelProvider: new OpenAIResponsesProvider(config) });
+      const response = await test.start().completed;
+      expect(response).toContain('"type":"RUN_ERROR"');
+      expect(response).not.toContain("PRIVATE_PROVIDER_MESSAGE");
+      expect(providerFetch).toHaveBeenCalledTimes(config.providerRetryAttempts);
+      expect(await meter.points("caes_ai.provider.rate_limit_responses")).toEqual(status === 429 ? [
+        { attributes: { "gen_ai.provider.name": "openai" }, value: config.providerRetryAttempts },
+      ] : []);
+      expect(await meter.points("caes_ai.chat.active_streams")).toEqual([
+        { attributes: { "caes-ai.application.id": "sample" }, value: 0 },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      await meter.close();
+    }
+  });
+
   it.each(["read", "write"] as const)("does not dispatch a %s when disconnected during signing", async (risk) => {
     const signing = gate();
     const releaseSigning = gate();
@@ -213,18 +267,24 @@ describe("chat cancellation over HTTP", () => {
   });
 
   it("finishes a cancelled run when persistence outlasts the connection", async () => {
-    const starting = gate();
-    const releaseStart = gate();
-    const test = await fixture("read");
-    test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
-    const { client, completed } = test.start();
-    await starting.promise;
-    client.abort();
-    await test.disconnected.promise;
-    releaseStart.resolve();
-    await vi.waitFor(() => expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "cancelled", errorCode: "run_cancelled" })));
-    expect(test.store.recordToolCall).not.toHaveBeenCalled();
-    await completed;
+    const meter = collectMetrics();
+    try {
+      const starting = gate();
+      const releaseStart = gate();
+      const test = await fixture("read");
+      test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
+      const { client, completed } = test.start();
+      await starting.promise;
+      client.abort();
+      await test.disconnected.promise;
+      releaseStart.resolve();
+      await vi.waitFor(() => expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "cancelled", errorCode: "run_cancelled" })));
+      expect(test.store.recordToolCall).not.toHaveBeenCalled();
+      await completed;
+      expect(await meter.points("caes_ai.chat.active_streams")).toEqual([]);
+    } finally {
+      await meter.close();
+    }
   });
 
   it.each([false, true])("records cancellation when the model stops with throw=%s", async (throws) => {

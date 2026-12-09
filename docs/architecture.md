@@ -23,7 +23,7 @@ dispatch, current-user authorization and compatibility with their accepted manif
 4. The browser sends TanStack/AG-UI messages to the returned chat URL. A 401 makes the React client obtain one new application-created session and retry once.
 5. On each chat request, the server checks the session token, expiry, browser origin (when present), and current application status before consulting the same validator cache. It rebuilds TanStack tool definitions from the frozen manifest for each chat run and streams SSE without buffering the full answer.
 
-The React provider creates no session merely because it mounted. Opening or embedding the assistant creates one lazily; `eager` is an explicit opt-in. Session state is read from PostgreSQL and survives process restarts. Expiration is enforced on authentication and active-session counts; expired rows remain until a retention job is implemented. The first beta uses one central instance, as described in the [beta scope](beta-milestone.md).
+The React provider opens a session when the assistant opens or appears as an embedded view. Applications can opt into earlier creation with `eager`. Session state survives process restarts in PostgreSQL. Each chat request checks the token's expiry. A registered application can open a new session regardless of how many sessions it already holds. See the [session admission decision](architecture-review-follow-up.md#session-limits-defer-strict-admission-until-it-is-required).
 
 ### Validator cache sizing
 
@@ -37,8 +37,6 @@ A local sizing run used Walter-shaped manifests across ten applications on Node 
 | 1000 | 258 MiB | 114.8 MiB |
 
 At 1000 tools, the second pass reused every validator. With the former 32-tool budget, a second pass over ten 10-tool manifests recompiled all ten. Measuring Walter latency and 503 rates requires a separate run against the deployed service.
-
-Session admission uses separate global and per-application active-session counts. The follow-up considers removing those checks or capping concurrent session creation per application if measurements justify it. [Issue #31](https://github.com/ucdavis/caes-ai/issues/31)
 
 ## Application registry
 
@@ -129,4 +127,4 @@ directly.
 
 Before production: mount or replace the file key ring with deployment-grade secret storage, add managed workload identity, complete a data-classification review, accessibility review, connect the OTLP endpoint to the chosen monitoring backend, and finish deployment/runbook work. Automated signing-key rotation, session revocation and retention jobs, per-application request quotas, and outbound-network allowlisting are deferred. Current-user authentication and reauthorization remain application responsibilities rather than central policy.
 
-The September 2026 [review dispositions](architecture-review-follow-up.md) record the targeted repairs, pinned findings and deferred shutdown and session-limit work.
+The [review dispositions](architecture-review-follow-up.md) record the targeted repairs, deferred shutdown work and December session admission decision.

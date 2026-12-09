@@ -33,12 +33,25 @@ export class OpenAIResponsesProvider implements ModelProvider {
   readonly name = "openai" as const;
   readonly transport = "responses" as const;
 
+  private readonly rateLimits = metrics.getMeter("caes-ai.ai-server").createCounter(
+    "caes_ai.provider.rate_limit_responses",
+    { description: "HTTP 429 responses from the model provider, including retries.", unit: "{response}" },
+  );
+
   constructor(private readonly config: ServerConfig) {}
 
   createAdapter(model: string): AnyTextAdapter {
     const typedModel = model as OpenAIChatModel;
     return new OpenAITextAdapter(
-      { apiKey: this.config.openAiApiKey, maxRetries: 0 },
+      {
+        apiKey: this.config.openAiApiKey,
+        maxRetries: 0,
+        fetch: async (input, init) => {
+          const response = await fetch(input, init);
+          if (response.status === 429) this.rateLimits.add(1, { "gen_ai.provider.name": this.name });
+          return response;
+        },
+      },
       typedModel,
     ) as AnyTextAdapter;
   }

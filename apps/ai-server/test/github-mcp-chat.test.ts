@@ -15,7 +15,7 @@ const githubToken = "synthetic-github-token";
 
 const config: ServerConfig = {
   host: "127.0.0.1", port: 0, publicBaseUrl: "http://localhost:4310", sessionTtlMs: 1_800_000,
-  sessionSweepIntervalMs: 60_000, maximumActiveSessions: 100, maximumSessionsPerApplication: 10,
+  sessionSweepIntervalMs: 60_000,
   defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "high",
   openAiApiKey: "unused-test-key", toolTimeoutMs: 2_000, maximumToolResponseBytes: 64 * 1_024,
   callbackIssuer: "http://localhost:4310", callbackTokenTtlMs: 60_000, providerRetryAttempts: 1,

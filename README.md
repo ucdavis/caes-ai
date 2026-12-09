@@ -110,7 +110,6 @@ Compose supplies development-only fallback application credentials. It does not 
 | `CAES_AI_ALLOW_INSECURE_CALLBACKS` | central + admin/local setup | Development-only override for HTTP callback destinations such as Docker's internal service URL |
 | `CAES_AI_SESSION_TTL_MS` / `CAES_AI_SESSION_SWEEP_INTERVAL_MS` | central | Session lifetime and expired-session cleanup interval |
 | `CAES_AI_MAX_CACHED_TOOLS` | central | Maximum tools retained across all manifests per process. Leave empty for the default of 320, set to 1000 for a larger cache, or set to 0 to disable retention. See [validator cache sizing](docs/architecture.md#validator-cache-sizing) for local memory measurements. |
-| `CAES_AI_MAX_ACTIVE_SESSIONS` / `CAES_AI_MAX_SESSIONS_PER_APPLICATION` | central | Global and per-application active-session limits backed by PostgreSQL |
 | `CAES_AI_TOOL_TIMEOUT_MS` | central | Milliseconds to wait for an application tool callback; defaults to 5000 |
 | `CAES_AI_PROVIDER_RETRY_ATTEMPTS` / `CAES_AI_PROVIDER_RETRY_BASE_DELAY_MS` | central | Bounded pre-output retry count and exponential-backoff base |
 | `CAES_AI_GITHUB_MCP_TOKEN` | central | Optional read-only GitHub token. Unset leaves GitHub MCP off, and a session that requests it fails with `mcp_server_not_configured` |
@@ -200,6 +199,12 @@ Structured logs and PostgreSQL records capture application, session, run, provid
 Search for `Tool manifest compiled` by `applicationId` and `toolManifestHash`. The entry's `reqId` identifies the session creation or chat request that compiled the validators.
 
 Set `CAES_AI_OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics through OTLP over HTTP/protobuf. The server installs OpenTelemetry before importing Fastify, PostgreSQL, or the model adapter. It instruments HTTP, Fastify, PostgreSQL, and TanStack AI model work; omits Fastify health-route spans; disables enhanced database reporting; and keeps routine prompt and result capture off. Full exception messages and stacks are retained in the trusted OTEL destination, so error telemetry can include provider or application context. The engine’s duplicate console exception logger is disabled. Structured logs include active trace and span IDs. Local development remains no-op unless explicitly enabled. `OTEL_SDK_DISABLED=true` overrides the CAES AI switch.
+
+| To measure | Use in the OTLP backend |
+| --- | --- |
+| Simultaneous chat streams | Sum `caes_ai.chat.active_streams` across server instances, grouped by `caes-ai.application.id`. Each sample shows the streams open at collection time. For bursts between samples, compare recorded run start and end times in `assistant_runs`. |
+| PostgreSQL pool checkout time | Take the 95th percentile of `pg-pool.connect` span durations. A checkout includes time spent waiting for a free client and establishing a connection when the pool needs one. |
+| Upstream provider throttling | Use the increase in `caes_ai.provider.rate_limit_responses` over the workload window. Each HTTP 429 from the model provider counts once, including attempts that later succeed on retry. |
 
 ## Adding another application
 

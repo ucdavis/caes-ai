@@ -117,7 +117,8 @@ Secrets and preserves existing values. It does not deploy Azure resources.
 | `CAES_AI_GITHUB_MCP_TOKEN` | Optional secret | Fine-grained personal access token with public repository read access only. Leaving it empty keeps GitHub MCP off. |
 
 Providing an OTLP endpoint enables `CAES_AI_OTEL_ENABLED`; leaving it empty keeps
-telemetry export disabled. The server uses HTTP/protobuf for traces and metrics.
+telemetry export disabled. With export enabled, select service `caes-ai.test` in the
+collector's backend to inspect [chat concurrency, pool checkout time and provider throttling](../../README.md#provider-reliability-and-telemetry).
 
 A configuration run replaces every app setting with the template's list, so a
 setting added by hand in the portal is removed on the next run. Add new settings

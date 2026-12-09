@@ -10,8 +10,6 @@ export interface ServerConfig {
   sessionTtlMs: number;
   sessionSweepIntervalMs: number;
   maximumCachedTools?: number;
-  maximumActiveSessions: number;
-  maximumSessionsPerApplication: number;
   defaultModel: string;
   modelProfiles?: Partial<Record<"default" | "fast" | "deep", string>>;
   allowedModels: string[];
@@ -122,18 +120,6 @@ export function loadConfig(): ServerConfig {
       defaultMaximumCachedTools,
       0,
       Number.MAX_SAFE_INTEGER,
-    ),
-    maximumActiveSessions: integerEnvironment(
-      "CAES_AI_MAX_ACTIVE_SESSIONS",
-      10_000,
-      1,
-      1_000_000,
-    ),
-    maximumSessionsPerApplication: integerEnvironment(
-      "CAES_AI_MAX_SESSIONS_PER_APPLICATION",
-      1_000,
-      1,
-      100_000,
     ),
     defaultModel,
     modelProfiles,
