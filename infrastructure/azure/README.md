@@ -144,7 +144,11 @@ old keys for verification overlap and update the configured ring through Bicep.
 Every push to `main` starts **Deploy Azure test**. Its build job runs the full CI
 suite and retains the server ZIP it smoke-tested. The deploy job downloads that
 artifact by ID. TEST runs queue so deployments and configuration updates run one
-at a time.
+at a time. The current tip of `main` can deploy even when TEST is empty or
+unavailable. Before an older queued run can apply Bicep or upload its ZIP, the
+workflow reads the deployed commit from the TEST app's `/health` endpoint. The
+queued commit must still be on `main` and include the deployed commit in its
+history, or match it exactly.
 
 For the initial deployment or an intentional infrastructure or app settings change,
 dispatch the workflow on `main` with Bicep enabled. This applies the templates
@@ -193,9 +197,11 @@ for malformed signing configuration. It also compiles both Bicep templates.
 The database tests and package smoke test require the isolated local database
 from the root README. They do not read the development `.env` or use a provider key.
 
-Use **Re-run failed jobs** to retry a failed deployment while its commit is still
-at the tip of `main`. This reuses the successful build job's artifact. If `main`
-has advanced or the artifact has expired, dispatch a fresh run on `main`.
+Use **Re-run failed jobs** to retry a failed deployment with the successful build
+job's artifact. Retries use the same release check as first attempts. If TEST
+has advanced past the run, the workflow cannot establish release order, or the
+artifact has expired, dispatch a fresh run on `main`. Enable Bicep again if the
+configuration change is still needed.
 
 An older package must support the database schema left by migrations already
 applied. PostgreSQL backups do not back up

@@ -49,13 +49,6 @@ jobs:
         run: |
           test -n "$AZURE_CLIENT_ID" || { echo 'Run npm run azure:bootstrap -- test --apply to configure the deployment identity.'; exit 1; }
           test -n "$SERVER_ARTIFACT_ID" || { echo 'CI did not return the tested server artifact ID.'; exit 1; }
-      - name: Check that a retried deployment still targets main
-        if: github.run_attempt != '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          current_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-          test "$current_sha" = "$RELEASE_SHA" || { echo 'This run has been superseded. Dispatch Deploy Azure test on main.'; exit 1; }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22'
@@ -71,6 +64,30 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - name: Check release order before changing TEST
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          compare() {
+            gh api "repos/$GITHUB_REPOSITORY/compare/$1...$2?per_page=1" --jq '.status'
+          }
+          main_status="$(compare "$RELEASE_SHA" main)"
+          case "$main_status" in
+            identical) exit 0 ;;
+            ahead) ;;
+            *) echo 'Could not confirm that the candidate is on main.'; exit 1 ;;
+          esac
+          app="$(bash scripts/azure/resolve-test-app.sh)"
+          host="$(jq -er '.host' <<< "$app")"
+          deployed_sha="$(curl --fail --silent --show-error --location --max-redirs 0 --max-time 10 "https://$host/health" | jq -er '.releaseSha')"
+          [[ "$deployed_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'TEST did not report a release commit.'; exit 1; }
+          release_status="$(compare "$deployed_sha" "$RELEASE_SHA")"
+          case "$release_status" in
+            ahead|identical) ;;
+            *) echo 'Could not confirm that the candidate includes the TEST release. Dispatch a fresh run on main.'; exit 1 ;;
+          esac
       - name: Apply test infrastructure and configuration
         if: github.event_name == 'workflow_dispatch' && inputs.configure_infrastructure
         env:
@@ -102,13 +119,9 @@ jobs:
         id: app
         run: |
           set -euo pipefail
-          apps="$(az webapp list --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP" \
-            --query "[?tags.application=='caes-ai' && tags.environment=='test'].{name:name,host:defaultHostName,plan:not_null(appServicePlanId, serverFarmId)}" -o json)"
-          test "$(jq length <<< "$apps")" = 1
-          plan="$(jq -r '.[0].plan | ascii_downcase' <<< "$apps")"
-          test "$plan" = '/subscriptions/105dede4-4731-492e-8c28-5121226319b0/resourcegroups/default-web-westus/providers/microsoft.web/serverfarms/defaultplan2'
-          echo "name=$(jq -r '.[0].name' <<< "$apps")" >> "$GITHUB_OUTPUT"
-          echo "url=https://$(jq -r '.[0].host' <<< "$apps")" >> "$GITHUB_OUTPUT"
+          app="$(bash scripts/azure/resolve-test-app.sh)"
+          echo "name=$(jq -r '.name' <<< "$app")" >> "$GITHUB_OUTPUT"
+          echo "url=https://$(jq -r '.host' <<< "$app")" >> "$GITHUB_OUTPUT"
       - name: Wait for SCM readiness
         env:
           WEB_APP_NAME: ${{ steps.app.outputs.name }}
