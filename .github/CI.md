@@ -1,11 +1,9 @@
 # GitHub automation
 
-[ci.yml](workflows/ci.yml) runs on pull requests, pushes to `main`, and manual
-dispatch. It installs Node.js, npm 11.19.1 and .NET, verifies dependency compatibility, then runs application builds,
-type, migration, lint and formatting checks, tests and all three local package
-commands. These are the same checks available through `npm run check` and
-`npm run build`, with separate CI steps so failures are easy to find. It neither
-publishes packages nor deploys the service.
+Pull requests and manual CI runs use [ci.yml](workflows/ci.yml) directly. CI
+installs Node.js, npm 11.19.1 and .NET. It runs the application builds and the
+checks behind `npm run check` in separate steps. It also packs all three
+publishable libraries.
 
 The **Test JavaScript packages and PostgreSQL persistence** step runs
 `npm run test:js`. The job sets `CAES_AI_TEST_DATABASE_URL` to connect the
@@ -28,9 +26,7 @@ confirm that the configured signing key stays stable.
 **Test Azure bootstrap CLI without cloud access** checks preview, target validation,
 deployment failures and GitHub variable updates using fake Azure and GitHub CLIs.
 
-[deploy-azure-test.yml](workflows/deploy-azure-test.yml) is a manual, `main`-only
-workflow. A local `npm run azure:bootstrap -- test --apply` first creates the
-deployment identity through Bicep and saves its client ID in GitHub. Subsequent
-deployment uses Actions for Bicep infrastructure and app settings, then uploads
-the prebuilt ZIP and checks the deployed service. Only test is configured.
-See the [Azure guide](../infrastructure/azure/README.md).
+[Deploy Azure test](workflows/deploy-azure-test.yml) calls CI with
+`retain_server_zip` enabled. CI returns the tested ZIP's artifact ID to the
+deploy job. See the [Azure guide](../infrastructure/azure/README.md#deploy)
+for automatic deployments from `main`, manual configuration and retries.

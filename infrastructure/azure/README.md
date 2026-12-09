@@ -141,24 +141,34 @@ old keys for verification overlap and update the configured ring through Bicep.
 
 ## Deploy
 
-Merge the reviewed deployment changes to `main` first. For the initial deployment
-or an intentional configuration change:
+Every push to `main` starts **Deploy Azure test**. Its build job runs the full CI
+suite and retains the server ZIP it smoke-tested. The deploy job downloads that
+artifact by ID. TEST runs queue so deployments and configuration updates run one
+at a time. If the run's commit is the current tip of `main`, the release-order
+check passes without querying TEST. For an older application-only run, the
+workflow reads the deployed commit from the TEST app's `/health` endpoint.
+The queued commit must still be on `main` and must match or descend from the
+deployed commit.
+
+For the initial deployment or an intentional infrastructure or app settings change,
+dispatch the workflow on `main` with Bicep enabled. This applies the templates
+after CI passes and before the ZIP upload. The deploy job checks that the run's
+commit is still the tip of `main` before either step. A cancelled deployment can
+leave new settings in TEST while `/health` still reports the previous ZIP.
 
 ```bash
 gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
   -f configure_infrastructure=true
 ```
 
-For later application-only deployments, leave the input false:
+For an application-only redeployment of the current `main`, use the default input.
 
 ```bash
 gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
   -f configure_infrastructure=false
 ```
 
-The workflow runs the full CI suite, builds a ZIP from the checked-out server and
-protocol, installs locked production dependencies, and retains the artifact. It
-optionally applies Bicep, verifies that the target app uses DefaultPlan2, waits for
+The deploy job verifies that the target app uses DefaultPlan2, waits for
 SCM, uploads the ZIP using Azure OIDC, restarts the app after package activation
 and then verifies:
 
@@ -189,8 +199,13 @@ for malformed signing configuration. It also compiles both Bicep templates.
 The database tests and package smoke test require the isolated local database
 from the root README. They do not read the development `.env` or use a provider key.
 
-A failed package upload can be retried through the workflow without rewriting
-configuration. Deploying an older package is only safe if its database schema is
-compatible with migrations already applied. PostgreSQL backups do not back up
+Use **Re-run failed jobs** to retry a failed deployment with the successful build
+job's artifact. If `main` has advanced since a configuration request, dispatch a
+new run on `main` with Bicep enabled. For an application-only retry, dispatch a
+fresh run if TEST has advanced past the run or the workflow cannot establish
+release order. An expired artifact also requires a fresh run.
+
+An older package must support the database schema left by migrations already
+applied. PostgreSQL backups do not back up
 GitHub secrets. Preserve access to the deployment secrets before deleting an app
 or replacing its configuration. No automatic rollback or resource deletion runs.

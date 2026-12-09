@@ -26,10 +26,11 @@ boundary beyond the simulated Todo user.
 Deploy one central instance with PostgreSQL, HTTPS, exact application origins,
 protected persistent callback signing material and the team's OTEL destination.
 Verify readiness, migrations, JWKS verification, session continuity after a restart,
-and a complete Walter request through the deployed services. Package publishing and the test-only Azure deployment have separate manual
-GitHub Actions workflows. CI validates packages and the server ZIP without
-publishing or deploying them. See the [Azure guide](../infrastructure/azure/README.md)
-for the initial deployment identity and provider credential requirements.
+and a complete Walter request through the deployed services.
+
+For the TEST deployment identity and provider credentials, see the
+[Azure deployment guide](../infrastructure/azure/README.md). The
+[package release guide](package-releases.md) covers publishing the beta libraries.
 
 ## Scope decisions
 
