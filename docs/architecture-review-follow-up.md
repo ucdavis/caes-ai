@@ -39,6 +39,8 @@ are separate, larger changes. They affect lifecycle and retry semantics across b
 services. They remain deferred. This change adds no active-run registry, shutdown
 deadline, tables, or mutation-outcome recovery flow.
 
+<a name="session-limits-defer-strict-admission-until-it-is-required"></a>
+
 ## Session admission
 
 The internal beta removed the global and per-application counts from session creation. Deployments can remove `CAES_AI_MAX_ACTIVE_SESSIONS` and `CAES_AI_MAX_SESSIONS_PER_APPLICATION`. [Issue #31](https://github.com/ucdavis/caes-ai/issues/31)
