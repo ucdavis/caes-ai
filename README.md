@@ -109,7 +109,7 @@ Compose supplies development-only fallback application credentials. It does not 
 | `CAES_AI_CALLBACK_SIGNING_KEYS_PATH` | central + signing-key CLI | Durable private JWK key-ring path; keep outside source control and protect as a secret |
 | `CAES_AI_ALLOW_INSECURE_CALLBACKS` | central + admin/local setup | Development-only override for HTTP callback destinations such as Docker's internal service URL |
 | `CAES_AI_SESSION_TTL_MS` / `CAES_AI_SESSION_SWEEP_INTERVAL_MS` | central | Session lifetime and expired-session cleanup interval |
-| `CAES_AI_MAX_CACHED_TOOLS` | central | Maximum tools retained across compiled manifests per process. Defaults to 320. Set to 0 to disable reuse. |
+| `CAES_AI_MAX_CACHED_TOOLS` | central | Maximum tools retained across all manifests per process. Leave empty for the default of 320, set to 1000 for a larger cache, or set to 0 to disable retention. See [validator cache sizing](docs/architecture.md#validator-cache-sizing) for local memory measurements. |
 | `CAES_AI_MAX_ACTIVE_SESSIONS` / `CAES_AI_MAX_SESSIONS_PER_APPLICATION` | central | Global and per-application active-session limits backed by PostgreSQL |
 | `CAES_AI_TOOL_TIMEOUT_MS` | central | Milliseconds to wait for an application tool callback; defaults to 5000 |
 | `CAES_AI_PROVIDER_RETRY_ATTEMPTS` / `CAES_AI_PROVIDER_RETRY_BASE_DELAY_MS` | central | Bounded pre-output retry count and exponential-backoff base |

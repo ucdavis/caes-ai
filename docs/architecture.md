@@ -23,9 +23,22 @@ dispatch, current-user authorization and compatibility with their accepted manif
 4. The browser sends TanStack/AG-UI messages to the returned chat URL. A 401 makes the React client obtain one new application-created session and retry once.
 5. On each chat request, the server checks the session token, expiry, browser origin (when present), and current application status before consulting the same validator cache. It rebuilds TanStack tool definitions from the frozen manifest for each chat run and streams SSE without buffering the full answer.
 
-On a cache miss, the server freezes the tool descriptors and compiles each input and data schema in its own Ajv ID namespace. Each process caches only whole, successfully compiled manifests. The default budget of 320 tools fits ten applications with one full 32-tool manifest each. Each cached tool holds an input validator and an output validator. When a new manifest needs room, the server evicts the least recently used whole manifest first. A manifest larger than the configured budget is compiled for the request and bypasses the cache. Empty manifests skip compilation.
-
 The React provider creates no session merely because it mounted. Opening or embedding the assistant creates one lazily; `eager` is an explicit opt-in. Session state is read from PostgreSQL and survives process restarts. Expiration is enforced on authentication and active-session counts; expired rows remain until a retention job is implemented. The first beta uses one central instance, as described in the [beta scope](beta-milestone.md).
+
+### Validator cache sizing
+
+On a cache miss, the server freezes the tool descriptors and compiles each input and data schema in its own Ajv ID namespace. Each process caches only whole, successfully compiled manifests. The [default cache budget](../README.md#configuration) fits ten maximum-sized v1 manifests. Each cached tool holds an input validator and an output validator. When a new manifest needs room, the server evicts the least recently used whole manifest first. If the manifest exceeds the budget, the server compiles it for that request and leaves existing entries in place. Empty manifests skip compilation.
+
+A local sizing run used Walter-shaped manifests across ten applications on Node 22 with the TEST old-space limit of 256 MiB.
+
+| Cached tools | Peak process RSS | Heap after garbage collection |
+| ---: | ---: | ---: |
+| 320 | 194 MiB | 57.2 MiB |
+| 1000 | 258 MiB | 114.8 MiB |
+
+At 1000 tools, the second pass reused every validator. With the former 32-tool budget, a second pass over ten 10-tool manifests recompiled all ten. Measuring Walter latency and 503 rates requires a separate run against the deployed service.
+
+Session admission uses separate global and per-application active-session counts. The follow-up considers removing those checks or capping concurrent session creation per application if measurements justify it. [Issue #31](https://github.com/ucdavis/caes-ai/issues/31)
 
 ## Application registry
 

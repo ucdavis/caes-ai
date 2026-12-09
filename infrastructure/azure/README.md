@@ -111,7 +111,7 @@ Secrets and preserves existing values. It does not deploy Azure resources.
 | `OPENAI_ALLOWED_MODELS` | Optional variable | Comma-separated allowlist, defaults to the default model |
 | `OPENAI_BASE_URL` | Optional variable | OpenAI API base URL. Leave empty for `https://api.openai.com/v1`. Set `https://us.api.openai.com/v1` when the key belongs to a US data residency project, or every chat fails with a provider error. |
 | `CAES_AI_TOOL_TIMEOUT_MS` | Optional variable | Milliseconds to wait for an application tool callback. Leave empty for the server default of 5000. |
-| `CAES_AI_MAX_CACHED_TOOLS` | Optional variable | Maximum number of tools cached per server process. Leave empty for the default of 320, set to 1000 for a larger cache, or set to 0 to disable retention. |
+| `CAES_AI_MAX_CACHED_TOOLS` | Optional variable | Overrides the [server's validator cache budget](../../README.md#configuration) when the workflow configures App Service. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional variable | Trusted OTLP HTTP/protobuf collector |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional secret | Collector authorization headers |
 | `CAES_AI_GITHUB_MCP_TOKEN` | Optional secret | Fine-grained personal access token with public repository read access only. Leaving it empty keeps GitHub MCP off. |
