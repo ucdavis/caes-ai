@@ -77,16 +77,20 @@ of App Service settings. Application ZIP promotion is tracked in
 3. Run the production preview for that commit. Check that it targets the
    restored server and does not propose creating a new PostgreSQL server.
    Apply the reviewed commit using the production setup steps above.
-4. In the production app container, print only the database hostname and match
+4. After the apply succeeds, check that `/ready` returns 200. The app can start
+   before the restored server's firewall rules exist. If readiness fails,
+   verify that the rules allow the app's outbound IPs, restart the production
+   web app and check `/ready` again. If it still fails, keep writes paused and
+   inspect the startup logs.
+5. In the production app container, print only the database hostname and match
    it to the restored server's FQDN.
 
    ```bash
    node -p 'URL.canParse(process.env.DATABASE_URL) && new URL(process.env.DATABASE_URL).hostname'
    ```
 
-   Check that `/ready` returns 200 and verify a record from the chosen recovery
-   point before resuming traffic. Repeat the hostname check after the next
-   configuration apply.
+   Verify a record from the chosen recovery point before resuming traffic.
+   Repeat the hostname check after the next configuration apply.
 
 ## TEST resources
 
