@@ -57,7 +57,7 @@ Success returns `{ protocolVersion: 1, ok: true, output }`. `output` contains ap
 
 ## Stable error vocabulary
 
-The alpha uses stable boundary codes including `unsupported_protocol_version`, `invalid_application_key`, `invalid_callback_token`, `invalid_session_token`, `origin_not_allowed`, `insecure_tool_callback`, `session_expired`, `session_limit_reached`, `invalid_tool_manifest`, `invalid_tool_arguments`, `invalid_tool_output`, `tool_not_found`, `tool_timeout`, `tool_execution_failed`, `model_not_allowed`, `reasoning_effort_not_allowed`, and provider-unavailable/error variants. Human messages are safe and intentionally do not contain exception details.
+Boundary codes include `unsupported_protocol_version`, `invalid_application_key`, `invalid_callback_token`, `invalid_session_token`, `origin_not_allowed`, `insecure_tool_callback`, `invalid_tool_manifest`, `invalid_tool_arguments`, `invalid_tool_output`, `tool_not_found`, `tool_timeout`, `tool_execution_failed`, `model_not_allowed`, `reasoning_effort_not_allowed`, and provider-unavailable/error variants. Chat returns HTTP 401 with `invalid_session_token` when the token expires. Public messages omit exception details.
 
 ## Versioning
 

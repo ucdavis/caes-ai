@@ -16,8 +16,6 @@ const config: ServerConfig = {
   publicBaseUrl: "http://localhost:4310",
   sessionTtlMs: 60_000,
   sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100,
-  maximumSessionsPerApplication: 10,
   defaultModel: "test-model",
   allowedModels: ["test-model"],
   maximumReasoningEffort: "medium",

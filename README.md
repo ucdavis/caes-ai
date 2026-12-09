@@ -2,7 +2,7 @@
 
 CAES AI is a shared AI integration service for applications maintained by the UC Davis College of Agricultural and Environmental Sciences. The central service holds the model credential and policy; each application keeps ownership of its users, data, business rules, tools, and UI integration.
 
-This repository contains the reviewed foundation for an internal beta: a TypeScript/Fastify AI server using TanStack AI, reusable React and .NET application packages, and a React + .NET 10 Todo reference application. The local path is tested. Azure deployment and integration with a real authenticated host are the next milestones. See [first internal beta](docs/beta-milestone.md) for the scope and acceptance criteria.
+This repository contains the reviewed foundation for an internal beta: a TypeScript/Fastify AI server using TanStack AI, reusable React and .NET application packages, and a React + .NET 10 Todo reference application. The local path is tested. See [first internal beta](docs/beta-milestone.md) for the scope and acceptance criteria.
 
 ## Architecture
 
@@ -31,13 +31,13 @@ sequenceDiagram
   B->>B: Invalidate TanStack Query / change host filter
 ```
 
-The browser never receives an application key, callback JWT, context-signing key, CAES AI private signing key, or OpenAI key. It gets only a 30-minute token bound to one immutable session manifest. The assistant creates that session only when its UI is opened or rendered unless the host explicitly opts into eager creation.
+The browser never receives an application key, callback JWT, context-signing key, CAES AI private signing key, or OpenAI key. It gets a short-lived token bound to one immutable session manifest. The assistant creates that session only when its UI is opened or rendered unless the host explicitly opts into eager creation.
 
 ## Package map
 
 | Location | Purpose |
 | --- | --- |
-| [apps/ai-server](apps/ai-server/README.md) | Central Fastify service, PostgreSQL application registry, admin CLI, bounded sessions, provider boundary, TanStack AI orchestration, and generic tool gateway |
+| [apps/ai-server](apps/ai-server/README.md) | Central Fastify service, PostgreSQL application registry, admin CLI, browser sessions, provider boundary, TanStack AI orchestration, and generic tool gateway |
 | [packages/UCDavis.CaesAi.AppSdk](packages/UCDavis.CaesAi.AppSdk/README.md) | Packable .NET contracts, session client, signed context, schema and idempotency helpers, and ASP.NET Core callback endpoint |
 | [packages/assistant-react](packages/assistant-react/README.md) | Headless React runtime plus opt-in accessible UI components and starter theme |
 | [packages/protocol](packages/protocol/README.md) | Strict shared session, manifest, callback, error, and UI-effect schemas |
@@ -108,9 +108,8 @@ Compose supplies development-only fallback application credentials. It does not 
 | `CAES_AI_CALLBACK_ISSUER` | central + application | Exact issuer expected in signed tool callbacks; defaults to the central public URL |
 | `CAES_AI_CALLBACK_SIGNING_KEYS_PATH` | central + signing-key CLI | Durable private JWK key-ring path; keep outside source control and protect as a secret |
 | `CAES_AI_ALLOW_INSECURE_CALLBACKS` | central + admin/local setup | Development-only override for HTTP callback destinations such as Docker's internal service URL |
-| `CAES_AI_SESSION_TTL_MS` / `CAES_AI_SESSION_SWEEP_INTERVAL_MS` | central | Session lifetime and expired-session cleanup interval |
+| `CAES_AI_SESSION_TTL_MS` / `CAES_AI_SESSION_SWEEP_INTERVAL_MS` | central | Browser session lifetime (30 minutes by default) and interval for removing expired sessions from the in-memory store |
 | `CAES_AI_MAX_CACHED_TOOLS` | central | Maximum tools retained across all manifests per process. Leave empty for the default of 320, set to 1000 for a larger cache, or set to 0 to disable retention. See [validator cache sizing](docs/architecture.md#validator-cache-sizing) for local memory measurements. |
-| `CAES_AI_MAX_ACTIVE_SESSIONS` / `CAES_AI_MAX_SESSIONS_PER_APPLICATION` | central | Global and per-application active-session limits backed by PostgreSQL |
 | `CAES_AI_TOOL_TIMEOUT_MS` | central | Milliseconds to wait for an application tool callback; defaults to 5000 |
 | `CAES_AI_PROVIDER_RETRY_ATTEMPTS` / `CAES_AI_PROVIDER_RETRY_BASE_DELAY_MS` | central | Bounded pre-output retry count and exponential-backoff base |
 | `CAES_AI_GITHUB_MCP_TOKEN` | central | Optional read-only GitHub token. Unset leaves GitHub MCP off, and a session that requests it fails with `mcp_server_not_configured` |
@@ -201,6 +200,12 @@ Search for `Tool manifest compiled` by `applicationId` and `toolManifestHash`. T
 
 Set `CAES_AI_OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics through OTLP over HTTP/protobuf. The server installs OpenTelemetry before importing Fastify, PostgreSQL, or the model adapter. It instruments HTTP, Fastify, PostgreSQL, and TanStack AI model work; omits Fastify health-route spans; disables enhanced database reporting; and keeps routine prompt and result capture off. Full exception messages and stacks are retained in the trusted OTEL destination, so error telemetry can include provider or application context. The engine’s duplicate console exception logger is disabled. Structured logs include active trace and span IDs. Local development remains no-op unless explicitly enabled. `OTEL_SDK_DISABLED=true` overrides the CAES AI switch.
 
+| To measure | Use in the OTLP backend |
+| --- | --- |
+| Simultaneous chat streams | Sum `caes_ai.chat.active_streams` across server instances, grouped by `caes-ai.application.id`. Each sample shows the streams open at collection time and can miss bursts between samples. |
+| PostgreSQL pool checkout time | Take the 95th percentile of `pg-pool.connect` span durations. A checkout includes time spent waiting for a free client and establishing a connection when the pool needs one. [Local contention measurement](docs/architecture-review-follow-up.md#session-admission) |
+| Upstream provider throttling | Use the increase in `caes_ai.provider.rate_limit_responses` over the workload window. Each HTTP 429 from the model provider counts once, including attempts that later succeed on retry. |
+
 ## Adding another application
 
 1. Run `npm run caes-ai -- app create` with the application's fixed callback, origins, model allowlist, and reasoning ceiling. Save the one-time API key in the application's secret configuration.
@@ -214,7 +219,7 @@ No central tool-catalog edit is required.
 
 ## Verification
 
-Checks use an isolated PostgreSQL database and scripted model providers. They require
+Checks use an isolated PostgreSQL database and scripted model responses. They require
 no OpenAI credential and never bootstrap the demo. For local checks on macOS or Linux:
 
 ```bash
@@ -266,7 +271,7 @@ of the source checkout. Production deployment is not configured.
 - Application API keys and a direct-database administration CLI remain the current administration model. Sessions and operational metadata are durable, but session revocation and retention jobs are not implemented. The local file-backed callback signer survives restarts and supports overlap rotation. Azure test hosting supplies the same key ring through protected deployment settings; managed signing and automatic rotation remain future work.
 - The Todo app uses one simulated user and `EnsureCreated`, not authentication or a migration pipeline.
 - OpenAI is the only production provider implementation, chat history is browser-local, and CAES AI intentionally stores no transcript in this version.
-- Automated server tests inject a private scripted model provider. Runtime configuration has no fake-model mode, and Playwright exercises the live provider.
+- Runtime configuration has no fake-model mode, and Playwright exercises the live provider.
 - Tool schemas intentionally support a conservative JSON Schema subset.
 - The Todo example's frontend bundle is not code-split.
 - TanStack AI is evolving. CAES AI's public React declarations and client-tool shape do not expose TanStack types. Browser chat uses a CAES AI-owned version 1 envelope, version header, and validated event-name set while the shared client contains the underlying AG-UI implementation.

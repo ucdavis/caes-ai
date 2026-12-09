@@ -1,25 +1,27 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
 
 import { EventType, type AnyTextAdapter } from "@tanstack/ai";
-import { chatStreamEventSchema, type ChatRequestEnvelope } from "@ucdavis/caes-ai-protocol";
+import { chatStreamEventSchema, type ChatRequestEnvelope, type SessionCreationResponse } from "@ucdavis/caes-ai-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildApp, type BuildAppOptions, type ServerConfig } from "../src/app.js";
 import type { OperationalStore } from "../src/persistence/operational-store.js";
+import { OpenAIResponsesProvider } from "../src/providers/model-provider.js";
+import { collectMetrics } from "./helpers/collected-metrics.js";
+import { answerTurn, serveOpenAIResponses } from "./helpers/openai-responses.js";
 import { scriptedModelProvider } from "./helpers/scripted-model-provider.js";
 import { StaticApplicationRegistry } from "./helpers/static-application-registry.js";
 
 const config: ServerConfig = {
   host: "127.0.0.1", port: 0, publicBaseUrl: "http://localhost:4310",
   sessionTtlMs: 60_000, sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100, maximumSessionsPerApplication: 10,
   defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "medium",
   openAiApiKey: "unused-test-key", toolTimeoutMs: 1_000, maximumToolResponseBytes: 2_048,
   callbackIssuer: "http://caes-ai.test", callbackTokenTtlMs: 60_000,
   providerRetryAttempts: 2, providerRetryBaseDelayMs: 0,
   databaseUrl: "postgresql://unused.test/caes-ai", allowInsecureCallbacks: true,
 };
-const applicationKey = "synthetic-cancellation-test-key";
+const applicationKeys = { sample: "synthetic-cancellation-test-key", other: "synthetic-other-test-key" };
 const resultBody = JSON.stringify({ protocolVersion: 1, ok: true, output: { data: {}, uiEffects: [] } });
 const apps: ReturnType<typeof buildApp>[] = [];
 const servers: Server[] = [];
@@ -72,10 +74,10 @@ async function fixture(
   };
   const app = buildApp({
     config,
-    applicationRegistry: new StaticApplicationRegistry([{
-      id: "sample", apiKey: applicationKey, toolCallbackUrl: callbackUrl, allowedOrigins: [],
+    applicationRegistry: new StaticApplicationRegistry(Object.entries(applicationKeys).map(([id, apiKey]) => ({
+      id, apiKey, toolCallbackUrl: callbackUrl, allowedOrigins: [],
       allowedModels: ["test-model"], maximumReasoningEffort: "medium",
-    }]),
+    }))),
     modelProvider: { ...scriptedModelProvider, createAdapter: () => toolAdapter },
     operationalStore: store,
     ...overrides,
@@ -87,46 +89,50 @@ async function fixture(
     });
   });
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
-  const created = await app.inject({
-    method: "POST", url: "/v1/sessions", headers: { authorization: `ApiKey ${applicationKey}` },
-    payload: {
-      protocolVersion: 1, userReference: "user", contextToken: "synthetic-context-token",
-      instructions: "Use tools.",
-      modelPolicy: { requestedModel: null, defaultReasoningEffort: "low", maximumReasoningEffort: "medium", allowPerTurnOverride: true },
-      tools: [{ name: "work", description: "Perform the test operation.", execution: "server", risk,
-        needsApproval: risk === "write", inputSchema: { type: "object" }, dataSchema: { type: "object" } }],
-    },
-  });
-  expect(created.statusCode).toBe(201);
-  const session = created.json();
-  const path = `/v1/sessions/${session.sessionId}/chat`;
-  const headers = { authorization: `Bearer ${session.accessToken}`, "content-type": "application/json", "x-caes-ai-protocol-version": "1" };
-  let body: ChatRequestEnvelope = {
-    protocolVersion: 1, runId: "run-work", threadId: "thread-work", tools: [], context: [],
-    messages: [{ id: "message-user", role: "user", content: "Perform the operation." }],
-  };
-  if (risk === "write") {
-    const proposal = await app.inject({ method: "POST", url: path, headers, payload: { ...body, runId: "run-proposal" } });
-    const events = proposal.body.split("\n").filter((line) => line.startsWith("data: "))
-      .map((line) => chatStreamEventSchema.parse(JSON.parse(line.slice(6))));
-    const finish = events.find((event) => event.type === "RUN_FINISHED");
-    if (finish?.type !== "RUN_FINISHED" || finish.outcome?.type !== "interrupt") {
-      throw new Error("Expected an approval interrupt.");
-    }
-    const approval = finish.outcome.interrupts[0]!;
-    expect(store.recordToolCall).not.toHaveBeenCalled();
-    body = { ...body, parentRunId: "run-proposal",
-      messages: [...body.messages, { id: "message-assistant", role: "assistant", toolCalls: [{
-        id: approval.toolCallId, type: "function", function: { name: "work", arguments: "{}" },
-      }] }],
-      resume: [{ interruptId: approval.id, status: "resolved", payload: { approved: true } }],
+  async function prepareChat(apiKey: string) {
+    const created = await app.inject({
+      method: "POST", url: "/v1/sessions", headers: { authorization: `ApiKey ${apiKey}` },
+      payload: {
+        protocolVersion: 1, userReference: "user", contextToken: "synthetic-context-token",
+        instructions: "Use tools.",
+        modelPolicy: { requestedModel: null, defaultReasoningEffort: "low", maximumReasoningEffort: "medium", allowPerTurnOverride: true },
+        tools: [{ name: "work", description: "Perform the test operation.", execution: "server", risk,
+          needsApproval: risk === "write", inputSchema: { type: "object" }, dataSchema: { type: "object" } }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const session = created.json<SessionCreationResponse>();
+    const path = `/v1/sessions/${session.sessionId}/chat`;
+    const headers = { authorization: `Bearer ${session.accessToken}`, "content-type": "application/json", "x-caes-ai-protocol-version": "1" };
+    let body: ChatRequestEnvelope = {
+      protocolVersion: 1, runId: "run-work", threadId: "thread-work", tools: [], context: [],
+      messages: [{ id: "message-user", role: "user", content: "Perform the operation." }],
     };
-    store.startRun.mockClear();
-    store.finishRun.mockClear();
+    if (risk === "write") {
+      const proposal = await app.inject({ method: "POST", url: path, headers, payload: { ...body, runId: "run-proposal" } });
+      const events = proposal.body.split("\n").filter((line) => line.startsWith("data: "))
+        .map((line) => chatStreamEventSchema.parse(JSON.parse(line.slice(6))));
+      const finish = events.find((event) => event.type === "RUN_FINISHED");
+      if (finish?.type !== "RUN_FINISHED" || finish.outcome?.type !== "interrupt") {
+        throw new Error("Expected an approval interrupt.");
+      }
+      const approval = finish.outcome.interrupts[0]!;
+      expect(store.recordToolCall).not.toHaveBeenCalled();
+      body = { ...body, parentRunId: "run-proposal",
+        messages: [...body.messages, { id: "message-assistant", role: "assistant", toolCalls: [{
+          id: approval.toolCallId, type: "function", function: { name: "work", arguments: "{}" },
+        }] }],
+        resume: [{ interruptId: approval.id, status: "resolved", payload: { approved: true } }],
+      };
+      store.startRun.mockClear();
+      store.finishRun.mockClear();
+    }
+    return { path, headers, body };
   }
+  const sampleChat = await prepareChat(applicationKeys.sample);
   return {
-    app, store, disconnected,
-    start() {
+    app, store, disconnected, prepareChat,
+    start({ path, headers, body } = sampleChat) {
       const client = new AbortController();
       clients.push(client);
       // Use a dedicated socket so test cleanup does not wait for a client's keep-alive pool.
@@ -147,6 +153,88 @@ async function fixture(
 }
 
 describe("chat cancellation over HTTP", () => {
+  it("counts overlapping streams per application through disconnect and finish", async () => {
+    const meter = collectMetrics();
+    const requests: ReturnType<typeof gate>[] = [];
+    const firstCallback = gate();
+    const allCallbacks = gate();
+    const name = "caes_ai.chat.active_streams";
+    async function expectActive(sample: number, other: number) {
+      const points = await meter.points(name);
+      expect(points).toHaveLength(2);
+      expect(points).toContainEqual({ attributes: { "caes-ai.application.id": "sample" }, value: sample });
+      expect(points).toContainEqual({ attributes: { "caes-ai.application.id": "other" }, value: other });
+    }
+    try {
+      const test = await fixture("read", { fetchImplementation: async () => {
+        const hold = gate();
+        requests.push(hold);
+        if (requests.length === 1) firstCallback.resolve();
+        if (requests.length === 3) allCallbacks.resolve();
+        await hold.promise;
+        return new Response(null, { status: 429 });
+      } });
+      const otherChat = await test.prepareChat(applicationKeys.other);
+      const rejected = await test.app.inject({ method: "POST", url: otherChat.path, payload: otherChat.body });
+      expect(rejected.statusCode).toBe(401);
+      expect(await meter.points(name)).toEqual([]);
+      const first = test.start();
+      await firstCallback.promise;
+      const second = test.start();
+      const other = test.start(otherChat);
+      await allCallbacks.promise;
+      await expectActive(2, 1);
+      other.client.abort();
+      await test.disconnected.promise;
+      await expectActive(2, 0);
+      requests[0]!.resolve();
+      await first.completed;
+      await expectActive(1, 0);
+      requests.forEach(hold => hold.resolve());
+      await Promise.all([second.completed, other.completed]);
+      await expectActive(0, 0);
+      expect(await meter.points("caes_ai.provider.rate_limit_responses")).toEqual([]);
+    } finally {
+      await meter.close();
+    }
+  });
+
+  it.each([
+    { first: 429, retry: 200, count: 1, outcome: "complete" },
+    { first: 429, retry: 429, count: 2, outcome: "error" },
+    { first: 503, retry: 503, count: 0, outcome: "error" },
+  ])("counts upstream 429s when HTTP $first is followed by $retry", async ({ first, retry, count, outcome }) => {
+    const meter = collectMetrics();
+    try {
+      let attempts = 0;
+      await serveOpenAIResponses((request, reply) => {
+        request.resume();
+        const status = ++attempts === 1 ? first : retry;
+        if (status === 200) {
+          reply.writeHead(200, { "content-type": "text/event-stream" }).end(answerTurn);
+        } else {
+          reply.writeHead(status, { "content-type": "application/json" }).end(
+            JSON.stringify({ error: { message: "PRIVATE_PROVIDER_MESSAGE 429" } }),
+          );
+        }
+      });
+      const test = await fixture("read", { modelProvider: new OpenAIResponsesProvider(config) });
+      const response = await test.start().completed;
+      expect(response).toContain(outcome === "complete" ? '"type":"RUN_FINISHED"' : '"type":"RUN_ERROR"');
+      expect(response).not.toContain("PRIVATE_PROVIDER_MESSAGE");
+      expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome }));
+      expect(attempts).toBe(2);
+      expect(await meter.points("caes_ai.provider.rate_limit_responses")).toEqual(count > 0 ? [
+        { attributes: { "gen_ai.provider.name": "openai" }, value: count },
+      ] : []);
+      expect(await meter.points("caes_ai.chat.active_streams")).toEqual([
+        { attributes: { "caes-ai.application.id": "sample" }, value: 0 },
+      ]);
+    } finally {
+      await meter.close();
+    }
+  });
+
   it.each(["read", "write"] as const)("does not dispatch a %s when disconnected during signing", async (risk) => {
     const signing = gate();
     const releaseSigning = gate();
@@ -213,18 +301,24 @@ describe("chat cancellation over HTTP", () => {
   });
 
   it("finishes a cancelled run when persistence outlasts the connection", async () => {
-    const starting = gate();
-    const releaseStart = gate();
-    const test = await fixture("read");
-    test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
-    const { client, completed } = test.start();
-    await starting.promise;
-    client.abort();
-    await test.disconnected.promise;
-    releaseStart.resolve();
-    await vi.waitFor(() => expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "cancelled", errorCode: "run_cancelled" })));
-    expect(test.store.recordToolCall).not.toHaveBeenCalled();
-    await completed;
+    const meter = collectMetrics();
+    try {
+      const starting = gate();
+      const releaseStart = gate();
+      const test = await fixture("read");
+      test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
+      const { client, completed } = test.start();
+      await starting.promise;
+      client.abort();
+      await test.disconnected.promise;
+      releaseStart.resolve();
+      await vi.waitFor(() => expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "cancelled", errorCode: "run_cancelled" })));
+      expect(test.store.recordToolCall).not.toHaveBeenCalled();
+      await completed;
+      expect(await meter.points("caes_ai.chat.active_streams")).toEqual([]);
+    } finally {
+      await meter.close();
+    }
   });
 
   it.each([false, true])("records cancellation when the model stops with throw=%s", async (throws) => {

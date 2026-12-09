@@ -263,9 +263,7 @@ export function buildApp({
       return reply.status(201).send(response);
     } catch (error) {
       if (error instanceof SessionPolicyError) {
-        return reply
-          .status(error.code === "session_limit_reached" ? 429 : 400)
-          .send(publicError(error.code, error.message, error.code === "session_limit_reached"));
+        return reply.status(400).send(publicError(error.code, error.message));
       }
       throw error;
     }

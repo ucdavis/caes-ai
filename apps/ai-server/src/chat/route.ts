@@ -2,6 +2,8 @@ import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { randomUUID } from "node:crypto";
 
+import { metrics } from "@opentelemetry/api";
+
 import {
   chat,
   chatParamsFromRequestBody,
@@ -273,6 +275,10 @@ export function registerChatRoute(
   fetchImplementation?: typeof fetch,
   githubUrl: string = githubMcpUrl,
 ): void {
+  const activeStreams = metrics.getMeter("caes-ai.ai-server").createUpDownCounter(
+    "caes_ai.chat.active_streams",
+    { description: "Open chat response streams by registered application.", unit: "{stream}" },
+  );
   const recordToolCall = async (
     log: FastifyBaseLogger,
     details: Omit<ToolCallCompleted, "id" | "outcome" | "errorCode"> & { ok: boolean; errorCode?: string },
@@ -519,9 +525,17 @@ export function registerChatRoute(
         reply.header(name, value);
       });
       if (!response.body) return reply.send();
-      return reply.send(
-        Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>),
-      );
+      const body = Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>);
+      const attributes = { "caes-ai.application.id": session.application.id };
+      activeStreams.add(1, attributes);
+      const release = () => {
+        reply.raw.off("finish", release);
+        reply.raw.off("close", release);
+        activeStreams.add(-1, attributes);
+      };
+      reply.raw.once("finish", release);
+      reply.raw.once("close", release);
+      return reply.send(body);
     },
   );
 }

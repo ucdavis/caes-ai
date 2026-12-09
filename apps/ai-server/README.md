@@ -18,8 +18,8 @@ npm exec -- dotenv -e .env -- npm run dev --workspace @ucdavis/caes-ai-server
 ```
 
 The default local address is `http://localhost:4310`. Startup applies the checked-in
-SQL migrations. Runtime configuration requires PostgreSQL and an OpenAI credential;
-tests use scripted model providers. The [root configuration table](../../README.md#configuration)
+SQL migrations. Runtime configuration requires PostgreSQL and an OpenAI credential.
+The [root configuration table](../../README.md#configuration)
 lists model policy, callback signing and OTEL settings.
 
 ```bash
@@ -56,8 +56,9 @@ The [PostgreSQL tests](test/application-registry.database.test.ts) cover applica
 registration, hashed key storage, key rotation and revocation, application disablement,
 bootstrap key conflicts, session reload after restart, and run and tool-call records.
 They also verify that a failed session insert logs the PostgreSQL error code and the
-request ID without exposing query parameters. The remaining tests use injected stores,
-scripted providers and local callback servers as needed.
+request ID without exposing query parameters. Other tests use injected stores, scripted
+providers and local callback servers. The upstream HTTP 429 tests run the OpenAI
+adapter against a loopback server that returns scripted responses.
 
 The administration CLI uses direct database credentials. Run `npm run caes-ai -- app list`
 or follow the [administration guide](../../README.md#application-administration)

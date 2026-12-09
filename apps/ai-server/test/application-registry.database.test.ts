@@ -41,8 +41,6 @@ const config: ServerConfig = {
   publicBaseUrl: "https://caes-ai.test",
   sessionTtlMs: 60_000,
   sessionSweepIntervalMs: 60_000,
-  maximumActiveSessions: 100,
-  maximumSessionsPerApplication: 10,
   defaultModel: "test-model",
   modelProfiles: { default: "test-model" },
   allowedModels: ["test-model"],

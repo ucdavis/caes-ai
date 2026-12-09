@@ -1,4 +1,4 @@
-import { and, count, eq, gt } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import type {
   ApplicationToolManifest,
@@ -30,7 +30,6 @@ export interface SessionRepository {
   insert(session: StoredSession): Promise<void>;
   find(sessionId: string): Promise<StoredSession | undefined>;
   removeExpired(now: Date): Promise<void>;
-  countActive(now: Date, applicationId?: string): Promise<number>;
 }
 
 export class InMemorySessionRepository implements SessionRepository {
@@ -49,14 +48,6 @@ export class InMemorySessionRepository implements SessionRepository {
     for (const [id, session] of this.#sessions) {
       if (session.expiresAt <= now) this.#sessions.delete(id);
     }
-  }
-
-  async countActive(now: Date, applicationId?: string): Promise<number> {
-    return [...this.#sessions.values()].filter(
-      (session) =>
-        session.expiresAt > now &&
-        (!applicationId || session.application.id === applicationId),
-    ).length;
   }
 }
 
@@ -108,18 +99,4 @@ export class PostgresSessionRepository implements SessionRepository {
 
   // PostgreSQL sessions are retained as operational records after expiration.
   async removeExpired(_now: Date): Promise<void> {}
-
-  async countActive(now: Date, applicationId?: string): Promise<number> {
-    const where = applicationId
-      ? and(
-          gt(assistantSessions.expiresAt, now),
-          eq(assistantSessions.applicationId, applicationId),
-        )
-      : gt(assistantSessions.expiresAt, now);
-    const [result] = await this.database.db
-      .select({ value: count() })
-      .from(assistantSessions)
-      .where(where);
-    return result?.value ?? 0;
-  }
 }

@@ -1,6 +1,6 @@
 # Architecture review follow-up
 
-Decisions from the review of alpha commit `9dceb26`, updated September 4, 2026.
+Decisions from the review of alpha commit `9dceb26`, updated September 4, 2026. The session admission decision was revisited on December 9.
 These dispositions supersede the original report's recommendations for this repair pass.
 
 | Finding | Disposition |
@@ -14,7 +14,7 @@ These dispositions supersede the original report's recommendations for this repa
 | 7. Schema compiler lifetime | See the [session lifecycle](architecture.md#session-lifecycle) for schema ID isolation, authorization checks and validator reuse. |
 | 8. Client tool validation | Validate arguments and results in the React package; validate client results and their arguments again on the central request boundary before model work. |
 | 9. JWKS failure concurrency | Share refresh work, allow cached-key callbacks during refresh, back off for 30 seconds after failure/unknown-key refresh, bound refresh to two seconds and key age to one hour by default. Successful refresh replaces the full key set, including retirements. |
-| 10. Concurrent session limits | Assessment below; counts remain best-effort under concurrent session creation. |
+| 10. Concurrent session limits | See the [session admission decision and measurements](#session-admission). |
 | 11. Concurrent migrations | Leave unchanged. The first deployment will use one central instance. |
 | 12. Contract strictness | Define message, event and interrupt shapes, pin retained binding metadata to version 1, validate emitted events, and validate .NET receivers against the embedded contract. Shared positive and negative fixtures exercise both languages. |
 
@@ -39,18 +39,21 @@ are separate, larger changes. They affect lifecycle and retry semantics across b
 services. They remain deferred. This change adds no active-run registry, shutdown
 deadline, tables, or mutation-outcome recovery flow.
 
-## Session limits: defer strict admission until it is required
+<a name="session-limits-defer-strict-admission-until-it-is-required"></a>
 
-Exact limits require count/reserve/insert to run in one PostgreSQL transaction with
-a stable lock order, such as a global advisory lock followed by application admission.
-The repository interface must expose that atomic operation, and tests must cover
-parallel admission, expired sessions and rollback. A simple global lock serializes
-all session creation; finer locking adds complexity.
+## Session admission
 
-For a small internal beta, retain the current limits as capacity guardrails. Concurrent
-requests can exceed them even in a single process. Strict admission is worth adding
-when the limit becomes a contractual quota or protects a measured resource ceiling.
-No locks or quota subsystem were added in this pass.
+The internal beta removed the global and per-application counts from session creation. Deployments can remove `CAES_AI_MAX_ACTIVE_SESSIONS` and `CAES_AI_MAX_SESSIONS_PER_APPLICATION`. [Issue #31](https://github.com/ucdavis/caes-ai/issues/31)
+
+The alpha counted unexpired sessions before each insert. Its default thresholds were 1,000 sessions per application and 10,000 across the service. A session counted until expiry even if the user closed the tab immediately. One session could start multiple chat runs.
+
+In the seven days ending at 17:00 UTC on December 9, 2026, the TEST database recorded 423 session opens and 2,107 chat runs under the old limits. Sixty-six sessions had no recorded run by the end of the window, and two runs lacked an end time. Both peaks came from Walter, with 80 unexpired sessions and five overlapping runs with known end times. The retained HTTP logs showed zero session-open 429s. The two matched session-open 503s came from application registry lookup failures during authentication, before either session count ran.
+
+An isolated PostgreSQL 17 test opened 1,000 sessions from one application without sending a chat. Open 1,001 returned `429 session_limit_reached`. Removing the counts let that open return `201` and reduced a successful backend open from five SQL statements to three. With three concurrent opens and five scripted chat streams, the 95th-percentile pool checkout took less than 0.05 ms in both versions.
+
+In a separate local contention test, the server exported 11 `pg-pool.connect` spans to a loopback OTLP receiver. With all ten clients checked out, the test queued an eleventh checkout and released a client after 175 ms. The receiver recorded 178.39 ms for that checkout. These local measurements leave TEST capacity undetermined.
+
+The team operates both the central service and its applications. If one application's traffic delays another, use the [runtime measurements](../README.md#provider-reliability-and-telemetry) to decide whether to limit simultaneous chats per application.
 
 ## Verification
 
