@@ -20,6 +20,7 @@ import {
   scriptedModelProvider,
   throwingModelProvider,
 } from "./helpers/scripted-model-provider.js";
+import { stubServerEnvironment } from "./helpers/server-environment.js";
 import { StaticApplicationRegistry } from "./helpers/static-application-registry.js";
 
 const applicationKey = "application-secret-that-is-long-enough";
@@ -104,7 +105,6 @@ describe("session API", () => {
   afterEach(async () => {
     await Promise.all(apps.splice(0).map(async (app) => app.close()));
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
   });
 
   it.each([
@@ -403,14 +403,8 @@ describe("session API", () => {
 
   it.each(["CAES_AI_MAX_ACTIVE_SESSIONS", "CAES_AI_MAX_SESSIONS_PER_APPLICATION"])(
     "admits sessions while others remain valid with legacy %s set to one", async (legacyLimit) => {
-      vi.stubEnv("OPENAI_API_KEY", "unused-test-key");
-      vi.stubEnv("DATABASE_URL", config.databaseUrl);
-      for (const setting of ["OPENAI_DEFAULT_MODEL", "OPENAI_ALLOWED_MODELS", "CAES_AI_MODEL_PROFILE_DEFAULT",
-        "CAES_AI_MODEL_PROFILE_FAST", "CAES_AI_MODEL_PROFILE_DEEP"]) {
-        vi.stubEnv(setting, "test-model");
-      }
-      vi.stubEnv("CAES_AI_MAX_REASONING_EFFORT", "high");
-      vi.stubEnv("CAES_AI_SESSION_TTL_MS", undefined);
+      stubServerEnvironment();
+      vi.stubEnv("OPENAI_DEFAULT_MODEL", config.defaultModel);
       vi.stubEnv("CAES_AI_ALLOW_INSECURE_CALLBACKS", "true");
       vi.stubEnv(legacyLimit, "1");
       let now = new Date("2026-09-01T12:00:00Z");

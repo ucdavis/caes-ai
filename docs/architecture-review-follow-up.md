@@ -43,9 +43,11 @@ deadline, tables, or mutation-outcome recovery flow.
 
 The alpha counted each session against a limit for its full 30-minute lifetime, even if the user closed the tab immediately. It allowed 1,000 unexpired sessions per application and 10,000 across the service. Once a session existed, it could start additional chat runs.
 
-From December 2 to December 9, 2026, at 17:00 UTC on both dates, the TEST database recorded 423 session opens and 2,107 chat runs. Sixty-six sessions had no recorded run by the end of the window. Walter peaked at 80 unexpired sessions. Among runs with an end time, at most five overlapped, all for the same application. Two runs lacked an end time. Two session-open 503s in the retained HTTP logs failed during application authentication, before either count ran.
+In the seven days ending at 17:00 UTC on December 9, 2026, the TEST database recorded 423 session opens and 2,107 chat runs. Sixty-six sessions had no recorded run by the end of the window. Walter peaked at 80 unexpired sessions. Among runs with an end time, at most five overlapped, all for the same application. Two runs lacked an end time. The retained HTTP logs showed zero session-open 429s. The two matched session-open 503s came from application registry lookup failures during authentication, before either session count ran.
 
 An isolated PostgreSQL 17 test opened 1,000 sessions from one application without sending a chat. Open 1,001 returned `429 session_limit_reached`. Removing the counts let that open return `201` and reduced a successful backend open from five SQL statements to three. With three concurrent opens and five scripted chat streams, the 95th-percentile pool checkout took less than 0.05 ms in both versions.
+
+In a separate local contention test, the server exported 11 `pg-pool.connect` spans to a loopback OTLP receiver. With all ten clients checked out, the test queued an eleventh checkout and released a client after 175 ms. The receiver recorded 178.39 ms for that checkout. These local measurements leave TEST capacity undetermined.
 
 The internal beta now admits a valid request from a registered application independently of session count. The two former limit settings, `CAES_AI_MAX_ACTIVE_SESSIONS` and `CAES_AI_MAX_SESSIONS_PER_APPLICATION`, can be removed from deployments. Revisit a per-application limit on simultaneous chats if one application's traffic delays another. [Issue #31](https://github.com/ucdavis/caes-ai/issues/31)
 

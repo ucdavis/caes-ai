@@ -1,11 +1,10 @@
-import { createServer, type Server } from "node:http";
-
 import { chatStreamEventSchema, type ChatRequestEnvelope } from "@ucdavis/caes-ai-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildApp, type ServerConfig } from "../src/app.js";
 import type { OperationalStore } from "../src/persistence/operational-store.js";
 import { OpenAIResponsesProvider } from "../src/providers/model-provider.js";
+import { answerTurn, response, serveOpenAIResponses, sse } from "./helpers/openai-responses.js";
 import { StaticApplicationRegistry } from "./helpers/static-application-registry.js";
 
 const config: ServerConfig = {
@@ -21,28 +20,15 @@ const applicationKey = "synthetic-reasoning-test-key";
 const encryptedReasoning = "synthetic-encrypted-reasoning";
 const toolResult = JSON.stringify({ protocolVersion: 1, ok: true, output: { data: {}, uiEffects: [] } });
 const apps: ReturnType<typeof buildApp>[] = [];
-const servers: Server[] = [];
 
 afterEach(async () => {
-  vi.unstubAllEnvs();
   await Promise.all(apps.splice(0).map((app) => app.close()));
-  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => {
-    server.closeAllConnections();
-    server.close(() => resolve());
-  })));
 });
 
 type InputItem = Record<string, unknown>;
 
-function sse(events: Record<string, unknown>[]): string {
-  return events.map((event, index) =>
-    `event: ${String(event.type)}\ndata: ${JSON.stringify({ ...event, sequence_number: index })}\n\n`).join("");
-}
-
 const reasoningItem = { type: "reasoning", id: "rs_test", summary: [], encrypted_content: encryptedReasoning };
 const functionCall = { type: "function_call", id: "fc_test", call_id: "call_test", name: "work", arguments: "{}", status: "completed" };
-const response = (output: unknown[], status = "completed") =>
-  ({ id: "resp_test", object: "response", model: "test-model", status, output, usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } });
 
 const toolCallTurn = sse([
   { type: "response.created", response: response([], "in_progress") },
@@ -54,12 +40,6 @@ const toolCallTurn = sse([
   { type: "response.completed", response: response([reasoningItem, functionCall]) },
 ]);
 
-const answerTurn = sse([
-  { type: "response.created", response: response([], "in_progress") },
-  { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: "msg_test", delta: "Done." },
-  { type: "response.completed", response: response([{ type: "message", id: "msg_test", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Done.", annotations: [] }] }]) },
-]);
-
 // OpenAI rejects a function_call that names its item id without the reasoning item it followed.
 function missingReasoning(input: InputItem[]): string | undefined {
   const callIndex = input.findIndex((item) => item.type === "function_call" && item.id === "fc_test");
@@ -69,8 +49,8 @@ function missingReasoning(input: InputItem[]): string | undefined {
     : "Item 'fc_test' of type 'function_call' was provided without its required 'reasoning' item: 'rs_test'.";
 }
 
-async function fakeResponsesApi(requests: InputItem[][]): Promise<string> {
-  const server = createServer((request, reply) => {
+function fakeResponsesApi(requests: InputItem[][]): Promise<void> {
+  return serveOpenAIResponses((request, reply) => {
     let body = "";
     request.setEncoding("utf8");
     request.on("data", (chunk: string) => { body += chunk; });
@@ -87,11 +67,6 @@ async function fakeResponsesApi(requests: InputItem[][]): Promise<string> {
       reply.end(input.some((item) => item.type === "function_call_output") ? answerTurn : toolCallTurn);
     });
   });
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Expected a TCP listener.");
-  return `http://127.0.0.1:${address.port}/v1`;
 }
 
 async function chatWithLowReasoning(): Promise<string> {
@@ -144,7 +119,7 @@ function wireEvents(stream: string) {
 describe("OpenAI Responses tool follow-up with reasoning", () => {
   it("replays the reasoning item before the tool call it preceded", async () => {
     const requests: InputItem[][] = [];
-    vi.stubEnv("OPENAI_BASE_URL", await fakeResponsesApi(requests));
+    await fakeResponsesApi(requests);
 
     const stream = await chatWithLowReasoning();
 
@@ -159,7 +134,7 @@ describe("OpenAI Responses tool follow-up with reasoning", () => {
   });
 
   it("keeps encrypted reasoning out of the browser stream", async () => {
-    vi.stubEnv("OPENAI_BASE_URL", await fakeResponsesApi([]));
+    await fakeResponsesApi([]);
 
     const stream = await chatWithLowReasoning();
 

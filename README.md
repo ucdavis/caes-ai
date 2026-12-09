@@ -202,8 +202,8 @@ Set `CAES_AI_OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT` to export trac
 
 | To measure | Use in the OTLP backend |
 | --- | --- |
-| Simultaneous chat streams | Sum `caes_ai.chat.active_streams` across server instances, grouped by `caes-ai.application.id`. Each sample shows the streams open at collection time. For bursts between samples, compare recorded run start and end times in `assistant_runs`. |
-| PostgreSQL pool checkout time | Take the 95th percentile of `pg-pool.connect` span durations. A checkout includes time spent waiting for a free client and establishing a connection when the pool needs one. |
+| Simultaneous chat streams | Sum `caes_ai.chat.active_streams` across server instances, grouped by `caes-ai.application.id`. Each sample shows the streams open at collection time and can miss bursts between samples. |
+| PostgreSQL pool checkout time | Take the 95th percentile of `pg-pool.connect` span durations. A checkout includes time spent waiting for a free client and establishing a connection when the pool needs one. [Local contention measurement](docs/architecture-review-follow-up.md#session-limits-defer-strict-admission-until-it-is-required) |
 | Upstream provider throttling | Use the increase in `caes_ai.provider.rate_limit_responses` over the workload window. Each HTTP 429 from the model provider counts once, including attempts that later succeed on retry. |
 
 ## Adding another application
