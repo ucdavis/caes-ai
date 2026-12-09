@@ -13,9 +13,11 @@ import type {
   SessionCreationRequest,
 } from "@ucdavis/caes-ai-protocol";
 import { compileToolSchema } from "@ucdavis/caes-ai-protocol";
+import type { FastifyBaseLogger } from "fastify";
 
 import type { RegisteredApplication } from "./applications/registry.js";
-import type { ServerConfig } from "./config.js";
+import { defaultMaximumCachedTools, type ServerConfig } from "./config.js";
+import { databaseOperation } from "./database/diagnostics.js";
 import { githubToolNames } from "./mcp/github.js";
 import type { ModelProvider } from "./providers/model-provider.js";
 import {
@@ -47,7 +49,7 @@ export interface SessionRecord {
   userReferenceHash: string;
   contextToken: string;
   instructions: string;
-  tools: CompiledTool[];
+  tools: readonly CompiledTool[];
   toolManifestHash: string;
   mcpServers: McpServerName[];
   modelPolicy: EffectiveModelPolicy;
@@ -100,6 +102,9 @@ export function compareEffort(left: ReasoningEffort, right: ReasoningEffort): nu
 }
 
 export class SessionStore {
+  readonly #compiledManifests = new Map<string, readonly CompiledTool[]>();
+  #cachedToolCount = 0;
+
   constructor(
     private readonly config: ServerConfig,
     private readonly modelProvider: Pick<ModelProvider, "supportedReasoningEfforts">,
@@ -110,17 +115,17 @@ export class SessionStore {
   async create(
     application: RegisteredApplication,
     request: SessionCreationRequest,
+    log?: FastifyBaseLogger,
   ): Promise<CreatedSession> {
     await this.removeExpired();
-    if (await this.repository.countActive(this.now()) >= this.config.maximumActiveSessions) {
+    if (await this.activeSessionCount() >= this.config.maximumActiveSessions) {
       throw new SessionPolicyError(
         "session_limit_reached",
         "The service has reached its active session limit.",
       );
     }
-    const applicationSessionCount = await this.repository.countActive(
-      this.now(),
-      application.id,
+    const applicationSessionCount = await databaseOperation(
+      "sessions.countApplicationActive", this.repository.countActive(this.now(), application.id),
     );
     if (applicationSessionCount >= this.config.maximumSessionsPerApplication) {
       throw new SessionPolicyError(
@@ -129,8 +134,7 @@ export class SessionStore {
       );
     }
 
-    const immutableManifests = deepFreeze(structuredClone(request.tools));
-    const serializedManifest = JSON.stringify(immutableManifests);
+    const serializedManifest = JSON.stringify(request.tools);
     if (Buffer.byteLength(serializedManifest) > 64 * 1_024) {
       throw new SessionPolicyError(
         "invalid_tool_manifest",
@@ -156,7 +160,8 @@ export class SessionStore {
     }
 
     const modelPolicy = this.#resolveModelPolicy(application, request);
-    const tools = this.#compileTools(immutableManifests);
+    const toolManifestHash = hashManifest(request.tools);
+    const tools = this.#compiledTools(application.id, toolManifestHash, request.tools, log);
 
     const createdAt = this.now();
     const expiresAt = new Date(createdAt.getTime() + this.config.sessionTtlMs);
@@ -170,8 +175,8 @@ export class SessionStore {
         .digest("hex"),
       contextToken: request.contextToken,
       instructions: request.instructions,
-      tools: immutableManifests,
-      toolManifestHash: hashManifest(immutableManifests),
+      tools: tools.map((tool) => tool.manifest),
+      toolManifestHash,
       mcpServers,
       modelPolicy,
       allowPerTurnOverride: request.modelPolicy.allowPerTurnOverride,
@@ -179,7 +184,7 @@ export class SessionStore {
       expiresAt,
     };
 
-    await this.repository.insert(stored);
+    await databaseOperation("sessions.insert", this.repository.insert(stored));
     const record: SessionRecord = { ...stored, tools };
     return { record, accessToken };
   }
@@ -187,15 +192,24 @@ export class SessionStore {
   async authenticate(
     sessionId: string,
     accessToken: string,
-  ): Promise<SessionRecord | undefined> {
+  ): Promise<StoredSession | undefined> {
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)) return undefined;
-    const stored = await this.repository.find(sessionId);
+    const stored = await databaseOperation("sessions.find", this.repository.find(sessionId));
     if (!stored || stored.expiresAt <= this.now()) {
       return undefined;
     }
 
     const candidate = hashSecret(accessToken);
-    return timingSafeEqual(candidate, stored.tokenHash) ? this.#toRecord(stored) : undefined;
+    return timingSafeEqual(candidate, stored.tokenHash) ? stored : undefined;
+  }
+
+  prepareForChat(stored: StoredSession, log: FastifyBaseLogger): SessionRecord {
+    return {
+      ...stored,
+      application: deepFreeze(structuredClone(stored.application)),
+      tools: this.#compiledTools(stored.application.id, stored.toolManifestHash, stored.tools, log),
+      modelPolicy: deepFreeze(structuredClone(stored.modelPolicy)),
+    };
   }
 
   async removeExpired(): Promise<void> {
@@ -203,7 +217,7 @@ export class SessionStore {
   }
 
   async activeSessionCount(): Promise<number> {
-    return this.repository.countActive(this.now());
+    return databaseOperation("sessions.countActive", this.repository.countActive(this.now()));
   }
 
   resolveTurnEffort(
@@ -278,15 +292,30 @@ export class SessionStore {
     };
   }
 
-  #compileTools(manifests: ApplicationToolManifest[]): CompiledTool[] {
-    return manifests.map((manifest) => {
+  #compiledTools(
+    applicationId: string,
+    hash: string,
+    manifests: ApplicationToolManifest[],
+    log?: FastifyBaseLogger,
+  ): readonly CompiledTool[] {
+    if (manifests.length === 0) return [];
+    const key = `${applicationId}:${hash}`;
+    const cached = this.#compiledManifests.get(key);
+    if (cached) {
+      this.#compiledManifests.delete(key);
+      this.#compiledManifests.set(key, cached);
+      return cached;
+    }
+
+    const tools = manifests.map((source) => {
+      const manifest = deepFreeze(structuredClone(source));
       try {
-        return {
-          manifest: deepFreeze(structuredClone(manifest)),
+        return Object.freeze({
+          manifest,
           // Each root schema owns its ID namespace and its compiler lifetime.
           validateInput: compileToolSchema(manifest.inputSchema),
           validateData: compileToolSchema(manifest.dataSchema),
-        };
+        });
       } catch {
         throw new SessionPolicyError(
           "invalid_tool_manifest",
@@ -294,15 +323,19 @@ export class SessionStore {
         );
       }
     });
-  }
-
-  #toRecord(stored: StoredSession): SessionRecord {
-    return {
-      ...stored,
-      application: deepFreeze(structuredClone(stored.application)),
-      tools: this.#compileTools(stored.tools),
-      modelPolicy: deepFreeze(structuredClone(stored.modelPolicy)),
-    };
+    Object.freeze(tools);
+    const maximumCachedTools = this.config.maximumCachedTools ?? defaultMaximumCachedTools;
+    if (tools.length <= maximumCachedTools) {
+      for (const [oldest, entry] of this.#compiledManifests) {
+        if (this.#cachedToolCount + tools.length <= maximumCachedTools) break;
+        this.#compiledManifests.delete(oldest);
+        this.#cachedToolCount -= entry.length;
+      }
+      this.#compiledManifests.set(key, tools);
+      this.#cachedToolCount += tools.length;
+    }
+    log?.info({ applicationId, toolManifestHash: hash }, "Tool manifest compiled");
+    return tools;
   }
 }
 

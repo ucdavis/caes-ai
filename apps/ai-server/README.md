@@ -52,9 +52,11 @@ Prepare the isolated database and export `CAES_AI_TEST_DATABASE_URL` using the
 npm run test --workspace @ucdavis/caes-ai-server
 ```
 
-Four tests in [application-registry.database.test.ts](test/application-registry.database.test.ts)
-use real PostgreSQL for registration/key lifecycle, bootstrap collisions, session
-reload and operational persistence. The remaining tests use injected stores,
+The [PostgreSQL tests](test/application-registry.database.test.ts) cover application
+registration, hashed key storage, key rotation and revocation, application disablement,
+bootstrap key conflicts, session reload after restart, and run and tool-call records.
+They also verify that a failed session insert logs the PostgreSQL error code and the
+request ID without exposing query parameters. The remaining tests use injected stores,
 scripted providers and local callback servers as needed.
 
 The administration CLI uses direct database credentials. Run `npm run caes-ai -- app list`

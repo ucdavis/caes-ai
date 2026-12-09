@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Writable } from "node:stream";
+import * as protocol from "@ucdavis/caes-ai-protocol";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { InMemorySessionRepository } from "../src/persistence/session-repository.js";
 import { trace } from "@opentelemetry/api";
@@ -103,24 +104,69 @@ describe("session API", () => {
 
   afterEach(async () => {
     await Promise.all(apps.splice(0).map(async (app) => app.close()));
+    vi.restoreAllMocks();
   });
 
-  it("returns safe versioned errors without logging database parameters", async () => {
+  it.each([
+    ["ECONNRESET", Object.assign(new Error("PRIVATE_CAUSE_MARKER"), { code: "ECONNRESET" })],
+    ["POOL_CHECKOUT_TIMEOUT", new Error("timeout exceeded when trying to connect")],
+    ["ETIMEDOUT", new Error("Connection terminated due to connection timeout")],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", Object.assign(new Error("PRIVATE_CERTIFICATE"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" })],
+    ["CERT_HAS_EXPIRED", Object.assign(new Error("PRIVATE_CERTIFICATE"), { code: "CERT_HAS_EXPIRED" })],
+  ] as const)("logs the safe database code %s without exposing parameters", async (databaseCode, cause) => {
     const logs: string[] = [];
     const repository = new InMemorySessionRepository();
     vi.spyOn(repository, "insert").mockRejectedValue(new DrizzleQueryError(
-      "insert into sessions values ($1, $2)", ["PRIVATE_CONTEXT_MARKER", "PRIVATE_INSTRUCTION_MARKER"], new Error("PRIVATE_CAUSE_MARKER"),
+      "insert into sessions values ($1, $2)", ["PRIVATE_CONTEXT_MARKER", "PRIVATE_INSTRUCTION_MARKER"], cause,
     ));
     const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider,
       sessionRepository: repository,
       logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
     });
     apps.push(app);
-    const response = await app.inject({ method: "POST", url: "/v1/sessions", headers: { authorization: `ApiKey ${applicationKey}` }, payload: sessionRequest });
+    const response = await app.inject({ method: "POST", url: "/v1/sessions", headers: { authorization: `ApiKey ${applicationKey}`, "x-caes-ai-request-id": "known-session-request" }, payload: sessionRequest });
     expect(response.statusCode).toBe(500);
     expect(response.headers[caesAiProtocolVersionHeader]).toBe("1");
     expect(response.json()).toEqual({ protocolVersion: 1, error: { code: "internal_error", message: "The service is temporarily unavailable.", retryable: true } });
+    const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
+    expect(entries).toContainEqual(expect.objectContaining({
+      reqId: "known-session-request", operation: "sessions.insert", databaseCode,
+    }));
     expect(response.body + logs.join("")).not.toMatch(/PRIVATE_|insert into|signed-context-token/);
+    expect(logs.join("")).not.toContain(applicationKey);
+  });
+
+  it.each([
+    ["authenticate", "application_registry_unavailable"],
+    ["isOriginAllowed", "origin_policy_unavailable"],
+    ["isApplicationEnabled", "application_registry_unavailable"],
+  ] as const)("joins %s failures to Fastify's request log", async (method, publicCode) => {
+    const logs: string[] = [];
+    const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider,
+      logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
+    });
+    apps.push(app);
+    const created = await openSession(app, []);
+    expect(created.statusCode).toBe(201);
+    const session = created.json<protocol.SessionCreationResponse>();
+    // An unrecognized driver code must never copy arbitrary text to the log.
+    vi.spyOn(applicationRegistry, method).mockRejectedValueOnce(
+      Object.assign(new Error("PRIVATE_DETAIL"), { code: "PRIVATE_CODE" }),
+    );
+    const response = method === "isApplicationEnabled" ? await continueChat(app, session, {}) :
+      await app.inject({ method: "POST", url: "/v1/sessions", payload: sessionRequest,
+        headers: { authorization: `ApiKey ${applicationKey}`, origin: "http://localhost:5173" } });
+    expect(response.statusCode).toBe(503);
+    expect(response.json().error).toMatchObject({ code: publicCode, retryable: true });
+    const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
+    const completed = entries.find(entry => entry.res?.statusCode === 503);
+    expect(completed?.reqId).toEqual(expect.any(String));
+    expect(entries).toContainEqual(expect.objectContaining({
+      reqId: completed.reqId, operation: `applications.${method}`, databaseCode: "unknown",
+    }));
+    for (const marker of ["PRIVATE_", applicationKey, session.accessToken, sessionRequest.contextToken]) {
+      expect(response.body + logs.join("")).not.toContain(marker);
+    }
   });
 
   it("keeps full provider exceptions in OTEL while sanitizing the browser and console", async () => {
@@ -338,21 +384,155 @@ describe("session API", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
-  it("isolates schema IDs across roots, authentications, sessions and applications", async () => {
+  function openSession(app: ReturnType<typeof buildApp>, tools: unknown[], key = applicationKey, headers: Record<string, string> = {}) {
+    return app.inject({ method: "POST", url: "/v1/sessions",
+      headers: { ...headers, authorization: `ApiKey ${key}` }, payload: { ...sessionRequest, tools } });
+  }
+
+  function continueChat(app: ReturnType<typeof buildApp>, session: protocol.SessionCreationResponse, data: unknown, headers: Record<string, string> = {}) {
+    return app.inject({ method: "POST", url: `/v1/sessions/${session.sessionId}/chat`,
+      headers: { ...headers, authorization: `Bearer ${session.accessToken}`, [caesAiProtocolVersionHeader]: "1" },
+      payload: { protocolVersion: 1, threadId: "cache-thread", runId: "cache-run", tools: [], context: [],
+        messages: [
+          { id: "call", role: "assistant", toolCalls: [{ id: "tool-call", type: "function",
+            function: { name: "list_todos", arguments: "{}" } }] },
+          { id: "result", role: "tool", toolCallId: "tool-call", content: JSON.stringify(data) },
+        ] },
+    });
+  }
+
+  it("reuses independent input and output validators across sessions and turns within one application", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
     const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider });
     apps.push(app);
-    const request = structuredClone(sessionRequest);
-    Object.assign(request.tools[0]!.inputSchema, { $id: "https://schemas.test/reused" });
-    Object.assign(request.tools[0]!.dataSchema, { $id: "https://schemas.test/reused" });
+    const base = sessionRequest.tools[0]!;
+    const $id = "https://schemas.test/reused";
+    const tool = { ...base, execution: "client", inputSchema: { ...base.inputSchema, $id },
+      dataSchema: { ...base.dataSchema, $id } };
     for (const key of [applicationKey, applicationKey, "other-application-secret"]) {
-      const created = await app.inject({ method: "POST", url: "/v1/sessions", headers: { authorization: `ApiKey ${key}` }, payload: request });
+      const created = await openSession(app, [tool], key);
       expect(created.statusCode).toBe(201);
-      const session = created.json();
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await app.inject({ method: "POST", url: `/v1/sessions/${session.sessionId}/chat`, headers: { authorization: `Bearer ${session.accessToken}` }, payload: {} });
-        expect(response.statusCode).toBe(400);
-        expect(response.json().error.code).toBe("unsupported_protocol_version");
-      }
+      const session = created.json<protocol.SessionCreationResponse>();
+      expect((await continueChat(app, session, { items: [] })).statusCode).toBe(200);
+      expect((await continueChat(app, session, {})).statusCode).toBe(400);
+      expect(compile).toHaveBeenCalledTimes(key === applicationKey ? 2 : 4);
+    }
+
+    const changed = await openSession(app, [{ ...tool, dataSchema: { type: "object", $id } }]);
+    expect(changed.statusCode).toBe(201);
+    expect((await continueChat(app, changed.json(), {})).statusCode).toBe(200);
+    expect(compile).toHaveBeenCalledTimes(6);
+    const renamed = await openSession(app, [{ ...tool, description: "A different description." }]);
+    expect(renamed.statusCode).toBe(201);
+    expect(compile).toHaveBeenCalledTimes(8);
+  });
+
+  it.each(["inputSchema", "dataSchema"])("retries an invalid %s on each open", async (field) => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider });
+    apps.push(app);
+    const invalid = [{ ...sessionRequest.tools[0], [field]: { type: "object", invalidKeyword: true } }];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const rejected = await openSession(app, invalid);
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().error.code).toBe("invalid_tool_manifest");
+    }
+    expect(compile.mock.calls.filter(([schema]) => schema.invalidKeyword === true)).toHaveLength(2);
+  });
+
+  it("keeps more than one full manifest warm with the default cache budget", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider });
+    apps.push(app);
+    const tools = Array.from({ length: 32 }, (_, i) => ({ ...sessionRequest.tools[0]!, name: `tool_${i}` }));
+    for (const key of [applicationKey, "other-application-secret"]) {
+      expect((await openSession(app, tools, key)).statusCode).toBe(201);
+    }
+    compile.mockClear();
+    for (const key of [applicationKey, "other-application-secret"]) {
+      expect((await openSession(app, tools, key)).statusCode).toBe(201);
+    }
+    expect(compile).not.toHaveBeenCalled();
+  });
+
+  it("compiles both schemas on open and chat when the cache budget is zero", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({
+      config: { ...config, maximumCachedTools: 0 }, applicationRegistry, modelProvider: scriptedModelProvider,
+    });
+    apps.push(app);
+    const tool = { ...sessionRequest.tools[0]!, execution: "client" };
+    const bothSchemas = expect.arrayContaining([[tool.inputSchema], [tool.dataSchema]]);
+
+    const created = await openSession(app, [tool]);
+    expect(created.statusCode).toBe(201);
+    expect(compile.mock.calls).toEqual(bothSchemas);
+    compile.mockClear();
+
+    const chat = await continueChat(app, created.json(), { items: [] });
+    expect(chat.statusCode).toBe(200);
+    expect(chat.body).toContain("RUN_FINISHED");
+    expect(compile.mock.calls).toEqual(bothSchemas);
+  });
+
+  it("accepts a manifest larger than the cache without evicting a cached session", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({ config: { ...config, maximumCachedTools: 1 }, applicationRegistry,
+      modelProvider: scriptedModelProvider });
+    apps.push(app);
+    const tool = { ...sessionRequest.tools[0]!, execution: "client" };
+    const cached = await openSession(app, [tool]);
+    expect(cached.statusCode).toBe(201);
+    const oversized = await openSession(app, [tool, { ...tool, name: "other_tool" }]);
+    expect(oversized.statusCode).toBe(201);
+    compile.mockClear();
+    expect((await continueChat(app, cached.json(), { items: [] })).statusCode).toBe(200);
+    expect(compile).not.toHaveBeenCalled();
+    expect((await continueChat(app, oversized.json(), { items: [] })).statusCode).toBe(200);
+    expect(compile).toHaveBeenCalledTimes(4);
+  });
+
+  it("refreshes only authorized manifests and logs the request that recompiles an evicted entry", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const logs: string[] = [];
+    const app = buildApp({ config: { ...config, maximumCachedTools: 3 }, applicationRegistry, modelProvider: scriptedModelProvider,
+      logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
+    });
+    apps.push(app);
+    const tool = { ...sessionRequest.tools[0]!, execution: "client" };
+    const first = await openSession(app, [tool]);
+    expect(first.statusCode).toBe(201);
+    const a = first.json<protocol.SessionCreationResponse>();
+    const second = await openSession(app, [tool], "other-application-secret", { "x-caes-ai-request-id": "open-b" });
+    expect(second.statusCode).toBe(201);
+    const b = second.json<protocol.SessionCreationResponse>();
+    const validData = { items: [] };
+
+    async function denyAccessToB() {
+      expect((await continueChat(app, { ...b, accessToken: "wrong" }, validData)).statusCode).toBe(401);
+      expect((await continueChat(app, b, validData, { origin: "http://localhost:5173" })).statusCode).toBe(403);
+      vi.spyOn(applicationRegistry, "isApplicationEnabled").mockResolvedValueOnce(false);
+      expect((await continueChat(app, b, validData)).statusCode).toBe(401);
+    }
+
+    expect((await continueChat(app, a, validData)).statusCode).toBe(200);
+    await denyAccessToB();
+    const large = Array.from({ length: 2 }, (_, i) => ({ ...tool, name: `tool_${i}` }));
+    expect((await openSession(app, large)).statusCode).toBe(201);
+    compile.mockClear();
+    await denyAccessToB();
+    expect((await continueChat(app, a, validData)).statusCode).toBe(200);
+    expect(compile).not.toHaveBeenCalled();
+    expect((await continueChat(app, b, validData, { "x-caes-ai-request-id": "reload-b" })).statusCode).toBe(200);
+    expect((await continueChat(app, b, {})).statusCode).toBe(400);
+    expect(compile).toHaveBeenCalledTimes(2);
+
+    const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
+    const compiled = entries.filter(entry => entry.msg === "Tool manifest compiled" && entry.applicationId === "other-app");
+    expect(compiled).toEqual(["open-b", "reload-b"].map(reqId =>
+      expect.objectContaining({ reqId, toolManifestHash: b.toolManifestHash })));
+    for (const entry of compiled) {
+      expect(JSON.stringify(entry)).not.toMatch(/list_todos|Read the current Todos|inputSchema|dataSchema/);
     }
   });
 
@@ -378,6 +558,10 @@ describe("session API", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "ready" });
+    vi.spyOn(applicationRegistry, "checkHealth").mockRejectedValueOnce(new Error("PRIVATE_DETAIL"));
+    const unavailable = await app.inject({ method: "GET", url: "/ready" });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json()).toEqual({ status: "unavailable" });
   });
 
   it("creates a short-lived session for an authenticated application", async () => {

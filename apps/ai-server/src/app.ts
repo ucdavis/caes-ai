@@ -10,6 +10,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastif
 
 import type { ApplicationRegistry } from "./applications/registry.js";
 import type { ServerConfig } from "./config.js";
+import { databaseFailure, DatabaseOperationError } from "./database/diagnostics.js";
 import { registerChatRoute } from "./chat/route.js";
 import {
   Es256CallbackTokenIssuer,
@@ -46,7 +47,7 @@ export interface BuildAppOptions {
 }
 
 class OriginPolicyError extends Error {
-  constructor(readonly unavailable: boolean) {
+  constructor(readonly failure?: ReturnType<typeof databaseFailure>) {
     super("Origin policy check failed.");
   }
 }
@@ -83,12 +84,6 @@ export function buildApp({
   logger,
   githubMcpUrl,
 }: BuildAppOptions): FastifyInstance {
-  const sessions = new SessionStore(
-    config,
-    modelProvider,
-    now,
-    sessionRepository,
-  );
   const app = Fastify({
     logger: logger ?? (process.env.NODE_ENV === "test"
       ? false
@@ -103,18 +98,25 @@ export function buildApp({
     bodyLimit: 2 * 1_024 * 1_024,
     requestIdHeader: "x-caes-ai-request-id",
   });
+  const sessions = new SessionStore(
+    config,
+    modelProvider,
+    now,
+    sessionRepository,
+  );
   app.setErrorHandler((error, request, reply) => {
     const code = (error as { code?: string }).code;
     const originError = error instanceof OriginPolicyError ? error : undefined;
     const tooLarge = code === "FST_ERR_CTP_BODY_TOO_LARGE";
     const invalidBody = code === "FST_ERR_CTP_INVALID_JSON_BODY" ||
       code === "FST_ERR_CTP_EMPTY_JSON_BODY" || code === "FST_ERR_CTP_INVALID_MEDIA_TYPE";
-    const status = originError ? (originError.unavailable ? 503 : 403)
+    const status = originError ? (originError.failure ? 503 : 403)
       : tooLarge ? 413 : invalidBody ? 400 : 500;
-    const publicCode = originError ? (originError.unavailable ? "origin_policy_unavailable" : "origin_not_allowed")
+    const publicCode = originError ? (originError.failure ? "origin_policy_unavailable" : "origin_not_allowed")
       : tooLarge ? "request_too_large" : invalidBody ? "invalid_request" : "internal_error";
     // Database exceptions can contain SQL parameters, including stored context tokens.
-    request.log.warn({ errorCode: publicCode }, "Request failed");
+    const failure = error instanceof DatabaseOperationError ? error.fields : originError?.failure;
+    request.log.warn({ errorCode: publicCode, ...failure }, "Request failed");
     reply.header(caesAiProtocolVersionHeader, String(currentProtocolVersion));
     return reply.status(status).send(publicError(publicCode,
       status >= 500 ? "The service is temporarily unavailable." : "The request was rejected.",
@@ -136,10 +138,12 @@ export function buildApp({
       }
       void applicationRegistry.isOriginAllowed(origin)
         .then((allowed) => callback(
-          allowed ? null : new OriginPolicyError(false),
+          allowed ? null : new OriginPolicyError(),
           allowed,
         ))
-        .catch(() => callback(new OriginPolicyError(true), false));
+        .catch((error: unknown) => callback(
+          new OriginPolicyError(databaseFailure("applications.isOriginAllowed", error)), false,
+        ));
     },
     allowedHeaders: [
       "authorization",
@@ -180,8 +184,8 @@ export function buildApp({
       application = apiKey
         ? await applicationRegistry.authenticate(apiKey)
         : undefined;
-    } catch {
-      request.log.warn("Application registry lookup failed");
+    } catch (error) {
+      request.log.warn(databaseFailure("applications.authenticate", error), "Application registry lookup failed");
       return reply.status(503).send(publicError(
         "application_registry_unavailable",
         "Application authentication is temporarily unavailable.",
@@ -228,7 +232,7 @@ export function buildApp({
           "The registered tool callback must use HTTPS.",
         ));
       }
-      const created = await sessions.create(application, parsed.data);
+      const created = await sessions.create(application, parsed.data, request.log);
       const response: SessionCreationResponse = {
         protocolVersion: currentProtocolVersion,
         sessionId: created.record.id,

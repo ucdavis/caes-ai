@@ -41,6 +41,7 @@ services:
       dockerfile: apps/ai-server/Dockerfile
     environment:
       CAES_AI_MAX_REASONING_EFFORT: ${CAES_AI_MAX_REASONING_EFFORT:-high}
+      CAES_AI_MAX_CACHED_TOOLS: ${CAES_AI_MAX_CACHED_TOOLS:-}
       CAES_AI_PUBLIC_BASE_URL: http://localhost:4310
       CAES_AI_CALLBACK_ISSUER: http://ai-server:4310
       CAES_AI_CALLBACK_SIGNING_KEYS_PATH: /var/lib/caes-ai/callback-signing-keys.json

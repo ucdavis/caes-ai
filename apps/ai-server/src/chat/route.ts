@@ -19,9 +19,10 @@ import {
   type ReasoningEffort,
   type ChatRequestEnvelope,
 } from "@ucdavis/caes-ai-protocol";
-import type { FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { ChatStreamProtocolError, toChatWireEvent } from "./wire-events.js";
 
+import { databaseFailure } from "../database/diagnostics.js";
 import type { ApplicationRegistry } from "../applications/registry.js";
 import type { ServerConfig } from "../config.js";
 import type { CallbackTokenIssuer } from "../security/callback-tokens.js";
@@ -131,7 +132,7 @@ function requestedEffort(forwardedProps: Record<string, unknown>): ReasoningEffo
 async function* observe(
   stream: AsyncIterable<StreamChunk>,
   details: {
-    app: FastifyInstance;
+    log: FastifyBaseLogger;
     applicationId: string;
     sessionId: string;
     runId: string;
@@ -154,7 +155,7 @@ async function* observe(
       if (chunk.type === EventType.RUN_ERROR) {
         outcome = "error";
         errorCode = "provider_error";
-        details.app.log.warn(
+        details.log.warn(
           {
             applicationId: details.applicationId,
             sessionId: details.sessionId,
@@ -187,7 +188,7 @@ async function* observe(
     if (details.signal.aborted) return;
     outcome = "error";
     errorCode = error instanceof ChatStreamProtocolError ? "stream_protocol_error" : "provider_error";
-    details.app.log.warn(
+    details.log.warn(
       {
         applicationId: details.applicationId,
         sessionId: details.sessionId,
@@ -218,7 +219,7 @@ async function* observe(
       errorCode = "run_cancelled";
     }
     const durationMs = Math.round(performance.now() - details.startedAt);
-    details.app.log.info(
+    details.log.info(
       {
         applicationId: details.applicationId,
         sessionId: details.sessionId,
@@ -242,8 +243,8 @@ async function* observe(
         ...(usage ? { usage } : {}),
         completedAt: new Date(),
       });
-    } catch {
-      details.app.log.warn({ errorCode: "run_metadata_failed" }, "Chat run metadata could not be persisted");
+    } catch (error) {
+      details.log.warn({ errorCode: "run_metadata_failed", ...databaseFailure("runs.finish", error) }, "Chat run metadata could not be persisted");
     }
   }
 }
@@ -273,6 +274,7 @@ export function registerChatRoute(
   githubUrl: string = githubMcpUrl,
 ): void {
   const recordToolCall = async (
+    log: FastifyBaseLogger,
     details: Omit<ToolCallCompleted, "id" | "outcome" | "errorCode"> & { ok: boolean; errorCode?: string },
   ) => {
     try {
@@ -290,48 +292,38 @@ export function registerChatRoute(
         startedAt: details.startedAt,
         completedAt: details.completedAt,
       });
-    } catch {
-      app.log.warn({ errorCode: "tool_metadata_failed" }, "Tool-call metadata could not be persisted");
+    } catch (error) {
+      log.warn({ errorCode: "tool_metadata_failed", ...databaseFailure("toolCalls.record", error) }, "Tool-call metadata could not be persisted");
     }
   };
-  const gateway = new ToolGatewayClient(
-    config,
-    callbackTokens,
-    fetchImplementation,
-    async (details) => {
-      app.log.info(details, "Application tool call completed");
-      await recordToolCall(details);
-    },
-  );
-
   app.post<{ Params: { sessionId: string } }>(
     "/v1/sessions/:sessionId/chat",
     async (request, reply) => {
       reply.header(caesAiProtocolVersionHeader, String(currentProtocolVersion));
       const token = parseSessionToken(request.headers.authorization);
-      const session = token
+      const stored = token
         ? await sessions.authenticate(request.params.sessionId, token)
         : undefined;
-      if (!session) {
+      if (!stored) {
         return reply
           .status(401)
           .send(publicError("invalid_session_token", "The assistant session is invalid or expired."));
       }
       const origin = request.headers.origin;
-      if (origin && !session.application.allowedOrigins.includes(origin)) {
+      if (origin && !stored.application.allowedOrigins.includes(origin)) {
         return reply.status(403).send(publicError(
           "origin_not_allowed",
           "This browser origin is not allowed for the assistant session.",
         ));
       }
       try {
-        if (!await applicationRegistry.isApplicationEnabled(session.application.id)) {
+        if (!await applicationRegistry.isApplicationEnabled(stored.application.id)) {
           return reply
             .status(401)
             .send(publicError("invalid_session_token", "The assistant session is invalid or expired."));
         }
-      } catch {
-        request.log.warn("Application registry lookup failed during chat");
+      } catch (error) {
+        request.log.warn(databaseFailure("applications.isApplicationEnabled", error), "Application registry lookup failed during chat");
         return reply.status(503).send(publicError(
           "application_registry_unavailable",
           "The assistant is temporarily unavailable.",
@@ -339,6 +331,7 @@ export function registerChatRoute(
         ));
       }
 
+      const session = sessions.prepareForChat(stored, request.log);
       const requestVersion = request.headers[caesAiProtocolVersionHeader];
       const bodyVersion = (request.body as { protocolVersion?: unknown } | null)
         ?.protocolVersion;
@@ -406,8 +399,8 @@ export function registerChatRoute(
           reasoningEffort: effort,
           startedAt: startedAtDate,
         });
-      } catch {
-        request.log.warn({ errorCode: "run_metadata_failed" }, "Chat run metadata could not be started");
+      } catch (error) {
+        request.log.warn({ errorCode: "run_metadata_failed", ...databaseFailure("runs.start", error) }, "Chat run metadata could not be started");
       }
       // The SSE iterator is lazy and will never start if persistence outlasts the connection.
       if (abortController.signal.aborted) {
@@ -419,8 +412,8 @@ export function registerChatRoute(
             durationMs: Math.round(performance.now() - startedAt),
             completedAt: new Date(),
           });
-        } catch {
-          request.log.warn({ errorCode: "run_metadata_failed" }, "Chat run metadata could not be persisted");
+        } catch (error) {
+          request.log.warn({ errorCode: "run_metadata_failed", ...databaseFailure("runs.finish", error) }, "Chat run metadata could not be persisted");
         }
         return reply.send();
       }
@@ -433,6 +426,10 @@ export function registerChatRoute(
         sessionId: session.id,
         runId: params.runId,
       };
+      const gateway = new ToolGatewayClient(config, callbackTokens, fetchImplementation, async (details) => {
+        request.log.info(details, "Application tool call completed");
+        await recordToolCall(request.log, details);
+      });
       const connectGitHub = async () => {
         if (!session.mcpServers.includes("github")) return undefined;
         if (!config.githubMcpToken) {
@@ -446,8 +443,8 @@ export function registerChatRoute(
           maximumToolResponseBytes: config.maximumToolResponseBytes,
           signal: abortController.signal,
           onToolCall: async (details) => {
-            app.log.info({ ...runDetails, ...details }, "GitHub tool call completed");
-            await recordToolCall({ ...runDetails, ...details });
+            request.log.info({ ...runDetails, ...details }, "GitHub tool call completed");
+            await recordToolCall(request.log, { ...runDetails, ...details });
           },
           onWarning: (errorCode, details) =>
             request.log.warn({ ...runDetails, ...details, errorCode }, "GitHub tools are unavailable"),
@@ -495,7 +492,7 @@ export function registerChatRoute(
       const response = toServerSentEventsResponse(
         versionChatStream(
           observe(validateChatStream(stream), {
-            app,
+            log: request.log,
             applicationId: session.application.id,
             sessionId: session.id,
             runId: params.runId,

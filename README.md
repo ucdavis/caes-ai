@@ -109,6 +109,7 @@ Compose supplies development-only fallback application credentials. It does not 
 | `CAES_AI_CALLBACK_SIGNING_KEYS_PATH` | central + signing-key CLI | Durable private JWK key-ring path; keep outside source control and protect as a secret |
 | `CAES_AI_ALLOW_INSECURE_CALLBACKS` | central + admin/local setup | Development-only override for HTTP callback destinations such as Docker's internal service URL |
 | `CAES_AI_SESSION_TTL_MS` / `CAES_AI_SESSION_SWEEP_INTERVAL_MS` | central | Session lifetime and expired-session cleanup interval |
+| `CAES_AI_MAX_CACHED_TOOLS` | central | Maximum tools retained across all manifests per process. Leave empty for the default of 320, set to 1000 for a larger cache, or set to 0 to disable retention. See [validator cache sizing](docs/architecture.md#validator-cache-sizing) for local memory measurements. |
 | `CAES_AI_MAX_ACTIVE_SESSIONS` / `CAES_AI_MAX_SESSIONS_PER_APPLICATION` | central | Global and per-application active-session limits backed by PostgreSQL |
 | `CAES_AI_TOOL_TIMEOUT_MS` | central | Milliseconds to wait for an application tool callback; defaults to 5000 |
 | `CAES_AI_PROVIDER_RETRY_ATTEMPTS` / `CAES_AI_PROVIDER_RETRY_BASE_DELAY_MS` | central | Bounded pre-output retry count and exponential-backoff base |
@@ -168,7 +169,7 @@ npm run caes-ai -- signing-key retire <old-kid>
 
 ## Dynamic tools and approvals
 
-The Todo API builds its current manifest every time it calls `POST /v1/sessions`. The central service validates protocol version 1, names, sizes, uniqueness, JSON Schemas, execution location, risk, and approval requirements; compiles argument and business-data validators; hashes the manifest; then freezes it for the session. CAES AI owns the output envelope around each application's `dataSchema`. Its accepted descriptors are returned as the authoritative browser manifest. Runtime TanStack tool definitions are reconstructed from that immutable data.
+The Todo API builds its current manifest every time it calls `POST /v1/sessions`. The central service validates protocol version 1, names, sizes, uniqueness, JSON Schemas, execution location, risk, and approval requirements. CAES AI owns the output envelope around each application's `dataSchema`. Its accepted descriptors are returned as the authoritative browser manifest. Runtime TanStack tool definitions are reconstructed from that immutable data. See the [session lifecycle](docs/architecture.md#session-lifecycle) for how the server reuses validators.
 
 Server tools all use the application's single fixed callback. The model cannot supply a URL, user ID, SQL, handler name, or credential. For each call CAES AI signs a 60-second ES256 JWT whose audience is the application and whose claims bind the session, tool call, tool name, frozen manifest hash, and exact request-body hash. `UCDavis.CaesAi.AppSdk` verifies that token from CAES AI's cached JWKS, then verifies the application's HMAC context before calling the Todo-owned dispatcher, which uses the same `TodoService` as the ordinary HTTP API.
 
@@ -194,7 +195,9 @@ The chat route depends on a small provider interface for adapter construction, m
 
 CAES AI retries only transient provider failures that occur before any visible stream event and before a write tool begins. It never replays a partially visible answer or a potentially started mutation. Retry count and exponential backoff are centrally bounded.
 
-Structured logs and PostgreSQL records capture application, session, run, provider, transport, model, effort, duration, outcome, and normalized token usage when available. Tool rows capture the tool name, declared risk, timing, outcome, and safe error code. Operational code does not deliberately capture prompts or results; persistence failures log fixed error codes without SQL parameters.
+Structured logs and PostgreSQL records capture application, session, run, provider, transport, model, effort, duration, outcome, and normalized token usage when available. Tool rows capture the tool name, declared risk, timing, outcome, and safe error code. For a database failure during a request, look up the Fastify `reqId` from `x-caes-ai-request-id` or the ID assigned by the server. The warning includes the failed `operation` and a `databaseCode` such as `ECONNRESET` or a PostgreSQL SQLSTATE. Unclassified errors use `unknown`. The warning omits exception text and SQL parameters.
+
+Search for `Tool manifest compiled` by `applicationId` and `toolManifestHash`. The entry's `reqId` identifies the session creation or chat request that compiled the validators.
 
 Set `CAES_AI_OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics through OTLP over HTTP/protobuf. The server installs OpenTelemetry before importing Fastify, PostgreSQL, or the model adapter. It instruments HTTP, Fastify, PostgreSQL, and TanStack AI model work; omits Fastify health-route spans; disables enhanced database reporting; and keeps routine prompt and result capture off. Full exception messages and stacks are retained in the trusted OTEL destination, so error telemetry can include provider or application context. The engine’s duplicate console exception logger is disabled. Structured logs include active trace and span IDs. Local development remains no-op unless explicitly enabled. `OTEL_SDK_DISABLED=true` overrides the CAES AI switch.
 
