@@ -18,10 +18,12 @@ dispatch, current-user authorization and compatibility with their accepted manif
 ## Session lifecycle
 
 1. The Todo API resolves `demo-user-1` and gives `UCDavis.CaesAi.AppSdk` its instructions and current five-tool manifest. The SDK creates a nonce-bearing HMAC context token, applies the configured model request, and calls the central service.
-2. The central service resolves the key ID in PostgreSQL, compares the stored and supplied hashes in constant time, rejects revoked keys or disabled applications, then resolves policy. It validates protocol version 1, compiles Ajv validators, creates a canonical SHA-256 manifest hash, and deep-freezes the session data.
+2. The central service resolves the key ID in PostgreSQL, compares the stored and supplied hashes in constant time, rejects revoked keys or disabled applications, then resolves policy. It validates protocol version 1, hashes the complete tool manifest with SHA-256 using canonical JSON, and looks up the validators by application ID and manifest hash.
 3. It returns 256 bits of random token material and stores only the token hash in PostgreSQL. The record expires after 30 minutes, and remains until a future retention job removes it. The session snapshot retains instructions, tool definitions and the application context token, but no conversation transcript.
 4. The browser sends TanStack/AG-UI messages to the returned chat URL. A 401 makes the React client obtain one new application-created session and retry once.
-5. The central service rebuilds TanStack tool definitions from the frozen manifest for each chat run and streams SSE without buffering the full answer.
+5. On each chat request, the server checks the session token, expiry, browser origin (when present), and current application status before consulting the same validator cache. It rebuilds TanStack tool definitions from the frozen manifest for each chat run and streams SSE without buffering the full answer.
+
+On a cache miss, the server freezes the tool descriptors and compiles each input and data schema in its own Ajv ID namespace. Each process caches only whole, successfully compiled manifests. It holds up to 32 tools across all applications and evicts the least recently used manifest first. Empty manifests skip compilation.
 
 The React provider creates no session merely because it mounted. Opening or embedding the assistant creates one lazily; `eager` is an explicit opt-in. Session state is read from PostgreSQL and survives process restarts. Expiration is enforced on authentication and active-session counts; expired rows remain until a retention job is implemented. The first beta uses one central instance, as described in the [beta scope](beta-milestone.md).
 

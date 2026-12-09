@@ -6,7 +6,7 @@ Most tests live beside their application or package. This directory contains the
 | Suite | Dependencies and scope |
 | --- | --- |
 | [Protocol](../packages/protocol/test) | TypeScript schemas and shared JSON fixtures. |
-| [AI server](../apps/ai-server/test) | Scripted providers and local callbacks; persistence and database-error tests use real PostgreSQL. |
+| [AI server](../apps/ai-server/README.md#tests-and-administration) | Isolated PostgreSQL, scripted providers and local callbacks. |
 | [React package](../packages/assistant-react/test) | jsdom component, transport and client-tool tests. |
 | [Todo frontend](../apps/todo-app/web/tests) | jsdom and mocked API calls. |
 | [.NET SDK](../packages/UCDavis.CaesAi.AppSdk.Tests/README.md) | Synthetic keys, mocked HTTP and shared contract fixtures. |

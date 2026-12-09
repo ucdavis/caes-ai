@@ -8,16 +8,8 @@ commands. These are the same checks available through `npm run check` and
 publishes packages nor deploys the service.
 
 The **Test JavaScript packages and PostgreSQL persistence** step runs
-`npm run test:js`. Its AI server suite uses the job's PostgreSQL service for tests in
-[application-registry.database.test.ts](../apps/ai-server/test/application-registry.database.test.ts):
-
-- Application registration and hashed API-key persistence.
-- Key rotation/revocation and application disablement.
-- Rejection of conflicting bootstrap key identities.
-- Request-linked logging of a failed session insert.
-- Durable session reload and run/tool operational records.
-
-`CAES_AI_TEST_DATABASE_URL` connects those tests to the job's temporary database.
+`npm run test:js`. The job sets `CAES_AI_TEST_DATABASE_URL` to connect the
+[AI server persistence tests](../apps/ai-server/README.md#tests-and-administration) to its temporary PostgreSQL service.
 The tests apply the checked-in migrations and write/read real rows. Other suites
 use in-memory dependencies, SQLite or local test servers. No live OpenAI credential
 or demo bootstrap is needed. See the [test overview](../tests/README.md) for details.

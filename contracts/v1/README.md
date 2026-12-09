@@ -15,7 +15,8 @@ under `fixtures/` are conformance examples, not an additional source of truth.
   `additionalProperties: false`.
 - Tool names in one session request must be unique. Tool input and data schemas
   must describe JSON objects and compile under CAES AI's supported strict JSON
-  Schema 2020-12 subset.
+  Schema 2020-12 subset. Validation must be synchronous. Session creation
+  rejects an asynchronous tool schema (`"$async": true`) with `invalid_tool_manifest`.
 - A write tool must require approval. A client-executed tool cannot have write
   risk.
 
