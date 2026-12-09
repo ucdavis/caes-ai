@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
+import config from '../../infrastructure/azure/targets.json' with { type: 'json' };
 
 const cli = process.argv[2] || 'bicep';
 const templates = fileURLToPath(new URL('../../infrastructure/azure/', import.meta.url));
@@ -22,7 +23,7 @@ const production = {
   subscription: '003283b1-cc5e-417a-b037-01ff3c05537b',
   group: 'rg-caes-ai-prod',
   app: 'web-caes-ai-prod-l43d46',
-  database: 'pg-caes-ai-prod-l43d46',
+  database: config.environments.production.postgresServerName,
   plan: 'Shared/providers/Microsoft.Web/serverfarms/Petunia',
 };
 
@@ -66,6 +67,8 @@ try {
     assert.equal(app.properties.serverFarmId, base + scope.plan);
     assert.equal(app.tags.environment, env);
     const settings = Object.fromEntries(app.properties.siteConfig.appSettings.map(({ name, value }) => [name, value]));
+    // Bicep resolves the server name but keeps the secure password as an ARM expression.
+    assert.ok(settings.DATABASE_URL.includes(scope.database), 'DATABASE_URL must reference the configured server');
     assert.equal(settings.CAES_AI_CALLBACK_ISSUER, `https://${scope.app}.azurewebsites.net`);
     assert.equal(settings.OTEL_SERVICE_NAME, `caes-ai.${env}`);
     assert.equal(db.sku.name, 'Standard_B1ms');

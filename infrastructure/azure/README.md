@@ -13,9 +13,7 @@ Production uses `rg-caes-ai-prod` in **UC Davis CAES Production**
 Burstable B1ms with 32 GiB of Premium SSD, automatic growth and 35-day backups.
 Subsequent workflow runs read its allocated size so they retain any storage
 already added by autogrow. It runs in a single zone with HA and geo-redundant
-backup disabled. Point-in-time
-recovery creates a new server in the region. Reconnect the app to the restored
-database and verify readiness before resuming traffic. [Azure restore guide](https://learn.microsoft.com/en-us/azure/postgresql/backup-restore/concepts-backup-restore)
+backup disabled.
 
 1. In GitHub, create the `production` environment and restrict deployments to the
    `main` branch. Use an administrator's Azure login to preview the identity
@@ -65,6 +63,30 @@ Repeat the preview and apply for later infrastructure or settings changes. If
 `main` advances, preview the new commit first. An apply refreshes the full set
 of App Service settings. Application ZIP promotion is tracked in
 [issue #35](https://github.com/ucdavis/caes-ai/issues/35).
+
+### Restore the production database
+
+1. Pause application writes. Restore PostgreSQL to the chosen point in time
+   under a new server name in `rg-caes-ai-prod`, West US 2. Wait for the restored
+   server to be ready and confirm its name in Azure. [Azure restore guide](https://learn.microsoft.com/en-us/azure/postgresql/backup-restore/concepts-backup-restore)
+2. Set `environments.production.postgresServerName` in [targets.json](targets.json)
+   to the restored server's short name and merge the change to `main`. Every
+   apply uses this name for the server, its firewall rules and the app's
+   `DATABASE_URL`. A connection string edited in the portal lasts only until
+   the next apply.
+3. Run the production preview for that commit. Check that it targets the
+   restored server and does not propose creating a new PostgreSQL server.
+   Apply the reviewed commit using the production setup steps above.
+4. In the production app container, print only the database hostname and match
+   it to the restored server's FQDN.
+
+   ```bash
+   node -p 'URL.canParse(process.env.DATABASE_URL) && new URL(process.env.DATABASE_URL).hostname'
+   ```
+
+   Check that `/ready` returns 200 and verify a record from the chosen recovery
+   point before resuming traffic. Repeat the hostname check after the next
+   configuration apply.
 
 ## TEST resources
 
@@ -159,7 +181,7 @@ Secrets and preserves existing values. It does not deploy Azure resources.
 | `OPENAI_BASE_URL` | Optional variable | OpenAI API base URL. Leave empty for `https://api.openai.com/v1`. Set `https://us.api.openai.com/v1` when the key belongs to a US data residency project, or every chat fails with a provider error. |
 | `CAES_AI_TOOL_TIMEOUT_MS` | Optional variable | Milliseconds to wait for an application tool callback. Leave empty for the server default of 5000. |
 | `CAES_AI_MAX_CACHED_TOOLS` | Optional variable | Overrides the [server's validator cache budget](../../README.md#configuration) when the workflow configures App Service. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Required in production, optional in TEST | Trusted OTLP HTTP/protobuf collector |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Variable | Trusted OTLP HTTP/protobuf collector. Required in production, optional in TEST. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional secret | Collector authorization headers |
 | `CAES_AI_GITHUB_MCP_TOKEN` | Optional secret | Fine-grained personal access token with public repository read access only. Leaving it empty keeps GitHub MCP off. |
 
