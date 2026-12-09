@@ -30,3 +30,8 @@ deployment failures and GitHub variable updates using fake Azure and GitHub CLIs
 `retain_server_zip` enabled. CI returns the tested ZIP's artifact ID to the
 deploy job. See the [Azure guide](../infrastructure/azure/README.md#deploy)
 for automatic deployments from `main`, manual configuration and retries.
+
+[Configure Azure production](workflows/configure-azure-production.yml) runs on
+manual dispatch from `main`. The default operation previews infrastructure.
+CI compiles the shared templates and evaluates both targets offline, including
+cross-environment rejection. See [production setup](../infrastructure/azure/README.md#production-setup).

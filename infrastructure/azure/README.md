@@ -1,19 +1,72 @@
-# Azure test deployment
+# Azure deployment
 
-The central server runs as one Node 22 process on the existing Linux
-`DefaultPlan2` in `Default-Web-WestUS`, West US 2. The plan is referenced, not
-created or resized. All CAES AI resources belong to `rg-caes-ai-test` in the
-CAES Test subscription `105dede4-4731-492e-8c28-5121226319b0`.
-There is no production workflow or production template parameter.
+TEST and production share the Bicep templates. Each target pins its subscription,
+resource group and existing Linux App Service plan in [targets.json](targets.json).
+Both run in West US 2. CI deploys the server ZIP to TEST. Operators prepare the
+production resources through [Configure Azure production](../../.github/workflows/configure-azure-production.yml).
 
-Infrastructure and App Service settings are applied by Bicep from GitHub Actions.
-The Actions workflow then uploads a prebuilt ZIP with Azure's deployment action.
-Normal package deployments leave app settings and infrastructure alone, following
-the separation used by Leaves. The one-time identity bootstrap runs locally through
-Bicep using an administrator's Azure CLI login. Application infrastructure, settings
-and package deployments run only through GitHub Actions.
+## Production setup
 
-## Resources
+Production uses `rg-caes-ai-prod` in **UC Davis CAES Production**
+(`003283b1-cc5e-417a-b037-01ff3c05537b`). The web app joins the existing
+`Shared/Petunia` plan. The dedicated PostgreSQL 17 Flexible Server starts at
+Burstable B1ms with 32 GiB of Premium SSD, automatic growth and 35-day backups.
+Subsequent workflow runs read its allocated size so they retain any storage
+already added by autogrow. It runs in a single zone with HA and geo-redundant
+backup disabled. Point-in-time
+recovery creates a new server in the region. Reconnect the app to the restored
+database and verify readiness before resuming traffic. [Azure restore guide](https://learn.microsoft.com/en-us/azure/postgresql/backup-restore/concepts-backup-restore)
+
+1. In GitHub, create the `production` environment and restrict deployments to the
+   `main` branch. Use an administrator's Azure login to preview the identity
+   bootstrap. Check the subscription, `rg-caes-ai-prod` and Petunia in the output.
+
+   ```bash
+   npm run azure:bootstrap -- production --what-if
+   ```
+
+2. After reviewing the preview, apply the bootstrap. It creates the resource group,
+   the `id-caes-ai-github-prod` identity and its GitHub federation. It grants
+   Contributor on the new group and Web Plan Contributor on Petunia, and saves
+   the client ID in the `production` GitHub environment.
+
+   ```bash
+   npm run azure:bootstrap -- production --apply
+   node scripts/azure/initialize-secrets.mjs production
+   ```
+
+3. In the `production` environment, set the provider's `OPENAI_API_KEY`, any
+   provider-specific base URL/model settings and the `OTEL_EXPORTER_OTLP_ENDPOINT`
+   for production. Set `OTEL_EXPORTER_OTLP_HEADERS` if the collector requires
+   authentication. The secret initializer generates a fresh password and signing
+   key ring for this environment and preserves them on repeat runs. If the
+   team's credential store holds these values, set the production secrets from
+   it before running the initializer. Production traces use `caes-ai.production`.
+   See the [settings table](#github-environment-settings).
+
+4. Preview the app, database and settings. Review the resource IDs and change
+   types in the run log, including which changes Azure could only partially
+   evaluate. On first creation, the firewall rules depend on the web app's
+   eventual outbound IPs, and the plan role assignment depends on the identity's
+   principal ID.
+
+   ```bash
+   gh workflow run configure-azure-production.yml --ref main -f operation=preview
+   ```
+
+5. After reviewing the preview, dispatch an explicit apply for the same commit.
+
+   ```bash
+   gh workflow run configure-azure-production.yml --ref main -f operation=apply \
+     -f previewed_commit=FULL_SHA_FROM_PREVIEW
+   ```
+
+Repeat the preview and apply for later infrastructure or settings changes. If
+`main` advances, preview the new commit first. An apply refreshes the full set
+of App Service settings. Application ZIP promotion is tracked in
+[issue #35](https://github.com/ucdavis/caes-ai/issues/35).
+
+## TEST resources
 
 | Resource | Test configuration |
 | --- | --- |
@@ -36,9 +89,9 @@ The shared B1 plan has limited memory. CAES AI starts one process with a 256 MiB
 JavaScript heap ceiling. This is not a cap on total process memory. Check the
 shared plan's capacity before load testing; this deployment does not resize it.
 
-## First-run identity setup
+## TEST identity setup
 
-Run bootstrap once per environment using Node 22+, Azure CLI with Bicep, and the
+Run the TEST bootstrap using Node 22+, Azure CLI with Bicep, and the
 GitHub CLI. Sign in with `az login` and `gh auth login`. Your Azure account needs
 permission to create the resource group, managed identity, federated credential
 and role assignments in the target subscription, including a role assignment on
@@ -69,12 +122,6 @@ run bootstrap concurrently with another bootstrap or deployment to that environm
 Azure what-if may mark the plan role assignment as unsupported because its
 principal ID depends on the identity module. Preview is not a permission check.
 
-The command accepts an environment name, but only `test` is configured. Unknown
-environments are rejected before any CLI call. To add another environment, review
-its Bicep target, subscription, tenant, resource group, plan and GitHub OIDC subject,
-then add a target entry in the script and a corresponding deployment workflow.
-There is no production target today.
-
 The permanent deployment identity is a user-assigned managed identity. Bootstrap
 uses Azure Resource Manager Bicep and needs no Microsoft Graph app registration
 permissions. Its federation is bound to
@@ -89,7 +136,7 @@ the bootstrap Bicep and rerun the script. Ordinary infrastructure and server
 changes use **Deploy Azure test**. No separate bootstrap workflow or
 `azure-bootstrap` GitHub environment is needed.
 
-## GitHub test configuration
+## GitHub environment settings
 
 Create the `test` environment and restrict it to `main`. Generate the two
 CAES AI-owned secrets without printing them:
@@ -103,7 +150,7 @@ Secrets and preserves existing values. It does not deploy Azure resources.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `AZURE_CLIENT_ID` | Variable | Permanent test deployment identity from bootstrap |
+| `AZURE_CLIENT_ID` | Variable | Environment-specific deployment identity from bootstrap |
 | `POSTGRES_ADMIN_PASSWORD` | Secret | Generated database credential. Keep stable across configuration runs. |
 | `CALLBACK_SIGNING_KEYS_JSON` | Secret | Generated version 1 key ring. Keep stable across deployments. |
 | `OPENAI_API_KEY` | Secret | Required provider credential, supplied by the service owner |
@@ -112,7 +159,7 @@ Secrets and preserves existing values. It does not deploy Azure resources.
 | `OPENAI_BASE_URL` | Optional variable | OpenAI API base URL. Leave empty for `https://api.openai.com/v1`. Set `https://us.api.openai.com/v1` when the key belongs to a US data residency project, or every chat fails with a provider error. |
 | `CAES_AI_TOOL_TIMEOUT_MS` | Optional variable | Milliseconds to wait for an application tool callback. Leave empty for the server default of 5000. |
 | `CAES_AI_MAX_CACHED_TOOLS` | Optional variable | Overrides the [server's validator cache budget](../../README.md#configuration) when the workflow configures App Service. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional variable | Trusted OTLP HTTP/protobuf collector |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Required in production, optional in TEST | Trusted OTLP HTTP/protobuf collector |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional secret | Collector authorization headers |
 | `CAES_AI_GITHUB_MCP_TOKEN` | Optional secret | Fine-grained personal access token with public repository read access only. Leaving it empty keeps GitHub MCP off. |
 
@@ -124,8 +171,8 @@ A configuration run replaces every app setting with the template's list, so a
 setting added by hand in the portal is removed on the next run. Add new settings
 to the template and this table instead.
 
-The subscription, tenant, resource group and plan are fixed in the workflow and
-templates. They do not accept production targets. Secure Bicep parameters protect
+The templates check the selected subscription, tenant and resource group.
+The bootstrap also checks the GitHub federation subject. Secure Bicep parameters protect
 secret values in deployment history. Parameter files are created with mode 0600
 in the runner temporary directory, removed after use and never uploaded.
 

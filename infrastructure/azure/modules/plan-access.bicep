@@ -1,7 +1,8 @@
 param principalId string
+param planName string
 
 resource plan 'Microsoft.Web/serverfarms@2024-11-01' existing = {
-  name: 'DefaultPlan2'
+  name: planName
 }
 
 resource access 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
