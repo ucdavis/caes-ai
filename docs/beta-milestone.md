@@ -38,8 +38,8 @@ owned wire protocol, and host-owned renderers. Todo's simulated user, SQLite set
 domain tools and renderers remain example code.
 
 Findings 1 and 4 remain deferred at the owner's request: browser-owned approval
-continuations and external Markdown images. Strict concurrent session limits,
-shutdown coordination and multi-instance migration coordination also remain deferred.
+continuations and external Markdown images. Shutdown coordination and multi-instance
+migration coordination also remain deferred.
 Full exceptions remain enabled for the configured trusted OTEL destination; ordinary
 operational records and public errors stay sanitized. See the
 [review dispositions](architecture-review-follow-up.md) for the full decisions.

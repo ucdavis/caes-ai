@@ -19,11 +19,11 @@ dispatch, current-user authorization and compatibility with their accepted manif
 
 1. The Todo API resolves `demo-user-1` and gives `UCDavis.CaesAi.AppSdk` its instructions and current five-tool manifest. The SDK creates a nonce-bearing HMAC context token, applies the configured model request, and calls the central service.
 2. The central service resolves the key ID in PostgreSQL, compares the stored and supplied hashes in constant time, rejects revoked keys or disabled applications, then resolves policy. It validates protocol version 1, hashes the complete tool manifest with SHA-256 using canonical JSON, and looks up the validators by application ID and manifest hash.
-3. It returns 256 bits of random token material and stores only the token hash in PostgreSQL. The record expires after 30 minutes, and remains until a future retention job removes it. The session snapshot retains instructions, tool definitions and the application context token, but no conversation transcript.
+3. It returns 256 bits of random token material and stores only the token hash in PostgreSQL. PostgreSQL keeps the row after the token expires. The session snapshot retains instructions, tool definitions and the application context token, but no conversation transcript.
 4. The browser sends TanStack/AG-UI messages to the returned chat URL. A 401 makes the React client obtain one new application-created session and retry once.
 5. On each chat request, the server checks the session token, expiry, browser origin (when present), and current application status before consulting the same validator cache. It rebuilds TanStack tool definitions from the frozen manifest for each chat run and streams SSE without buffering the full answer.
 
-The React provider opens a session when the assistant opens or appears as an embedded view. Applications can opt into earlier creation with `eager`. Session state survives process restarts in PostgreSQL. Each chat request checks the token's expiry. A registered application can open a new session regardless of how many sessions it already holds. See the [session admission decision](architecture-review-follow-up.md#session-limits-defer-strict-admission-until-it-is-required).
+The React provider opens a session when the assistant opens or appears as an embedded view. Applications can opt into earlier creation with `eager`. Session state survives process restarts in PostgreSQL. See [why the beta removed session-count limits](architecture-review-follow-up.md#session-admission).
 
 ### Validator cache sizing
 
