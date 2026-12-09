@@ -8,7 +8,7 @@ for (const [parameter, variable] of Object.entries({
   openAiApiKey: 'OPENAI_API_KEY',
   callbackSigningKeysJson: 'CALLBACK_SIGNING_KEYS_JSON',
 })) {
-  assert.ok(process.env[variable], `Missing GitHub test environment secret: ${variable}`);
+  assert.ok(process.env[variable], `Missing GitHub environment secret: ${variable}`);
   parameters[parameter] = { value: process.env[variable] };
 }
 for (const [parameter, variable] of Object.entries({

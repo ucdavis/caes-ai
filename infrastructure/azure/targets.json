@@ -1,0 +1,26 @@
+{
+  "tenant": "a8046f64-66c0-4f00-9046-c8daf92ff62b",
+  "location": "westus2",
+  "environments": {
+    "test": {
+      "subscription": "105dede4-4731-492e-8c28-5121226319b0",
+      "resourceGroup": "rg-caes-ai-test",
+      "suffix": "test",
+      "planResourceGroup": "Default-Web-WestUS",
+      "planName": "DefaultPlan2",
+      "backupRetentionDays": 7,
+      "storageAutoGrow": "Disabled",
+      "postgresServerName": "pg-caes-ai-test-xnwral"
+    },
+    "production": {
+      "subscription": "003283b1-cc5e-417a-b037-01ff3c05537b",
+      "resourceGroup": "rg-caes-ai-prod",
+      "suffix": "prod",
+      "planResourceGroup": "Shared",
+      "planName": "Petunia",
+      "backupRetentionDays": 35,
+      "storageAutoGrow": "Enabled",
+      "postgresServerName": "pg-caes-ai-prod-l43d46"
+    }
+  }
+}

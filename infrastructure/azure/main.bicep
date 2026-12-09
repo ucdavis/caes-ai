@@ -1,5 +1,10 @@
 targetScope = 'resourceGroup'
 
+param targetEnvironment 'test' | 'production' = 'test'
+
+@minValue(32)
+param postgresStorageSizeGB int = 32
+
 @secure()
 @minLength(32)
 param postgresAdminPassword string
@@ -27,19 +32,20 @@ param openAiBaseUrl string = ''
 param toolTimeoutMs string = ''
 param maximumCachedTools string = ''
 
-// This template deliberately cannot provision production or modify the shared plan.
-var guardPassed = subscription().subscriptionId == '105dede4-4731-492e-8c28-5121226319b0' && tenant().tenantId == 'a8046f64-66c0-4f00-9046-c8daf92ff62b' && resourceGroup().name == 'rg-caes-ai-test'
-var location = 'westus2'
+var config = loadJsonContent('targets.json')
+var target = config.environments[targetEnvironment]
+var guardPassed = (subscription().subscriptionId == target.subscription && tenant().tenantId == config.tenant && resourceGroup().name == target.resourceGroup) || fail('The Azure scope does not match the selected CAES AI environment.')
+var location = config.location
 var token = take(uniqueString(resourceGroup().id, 'caes-ai'), 6)
-var webAppName = 'web-caes-ai-test-${token}'
-var postgresName = 'pg-caes-ai-test-${token}'
-var tags = { application: 'caes-ai', environment: 'test' }
+var webAppName = 'web-caes-ai-${target.suffix}-${token}'
+var postgresName = target.postgresServerName
+var tags = { application: 'caes-ai', environment: targetEnvironment }
 var postgresLogin = 'caesaiadmin'
 var databaseUrl = 'postgresql://${postgresLogin}:${uriComponent(postgresAdminPassword)}@${postgresName}.postgres.database.azure.com:5432/caesai?sslmode=verify-full'
 
 resource sharedPlan 'Microsoft.Web/serverfarms@2024-11-01' existing = {
-  name: 'DefaultPlan2'
-  scope: resourceGroup('Default-Web-WestUS')
+  name: target.planName
+  scope: resourceGroup(target.planResourceGroup)
 }
 
 resource webApp 'Microsoft.Web/sites@2024-11-01' = if (guardPassed) {
@@ -80,8 +86,8 @@ resource webApp 'Microsoft.Web/sites@2024-11-01' = if (guardPassed) {
         { name: 'OPENAI_ALLOWED_MODELS', value: allowedModels }
         { name: 'DATABASE_URL', value: databaseUrl }
         { name: 'CAES_AI_OTEL_ENABLED', value: empty(otelEndpoint) ? 'false' : 'true' }
-        { name: 'OTEL_SERVICE_NAME', value: 'caes-ai.test' }
-        { name: 'OTEL_RESOURCE_ATTRIBUTES', value: 'deployment.environment.name=test,service.namespace=caes-ai' }
+        { name: 'OTEL_SERVICE_NAME', value: 'caes-ai.${targetEnvironment}' }
+        { name: 'OTEL_RESOURCE_ATTRIBUTES', value: 'deployment.environment.name=${targetEnvironment},service.namespace=caes-ai' }
         { name: 'OTEL_EXPORTER_OTLP_PROTOCOL', value: 'http/protobuf' }
         { name: 'OTEL_EXPORTER_OTLP_ENDPOINT', value: otelEndpoint }
         { name: 'OTEL_EXPORTER_OTLP_HEADERS', value: otelHeaders }
@@ -103,14 +109,24 @@ resource scmPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-
 }
 
 module postgres 'modules/postgres.bicep' = if (guardPassed) {
-  name: 'postgres-test'
+  name: 'postgres-${target.suffix}'
   params: {
     name: postgresName
     location: location
     tags: tags
+    storageSizeGB: postgresStorageSizeGB
+    backupRetentionDays: target.backupRetentionDays
+    storageAutoGrow: target.storageAutoGrow
     administratorLogin: postgresLogin
     administratorPassword: postgresAdminPassword
-    // Only this App Service's possible outbound addresses can reach PostgreSQL.
+  }
+}
+
+// A new site's outbound IPs are unknown during what-if. Only the firewall rules depend on them.
+module firewall 'modules/postgres-firewall.bicep' = if (guardPassed) {
+  name: 'postgres-firewall-${target.suffix}'
+  params: {
+    serverName: postgres!.outputs.serverName
     allowedAddresses: split(webApp!.properties.possibleOutboundIpAddresses, ',')
   }
 }

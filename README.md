@@ -259,12 +259,12 @@ See [package releases](docs/package-releases.md) for the current beta version,
 installation, registry setup and the manual publishing workflow. Publishing these
 libraries does not deploy the central server.
 
-## Azure test deployment
+## Azure deployment
 
-The [Azure deployment guide](infrastructure/azure/README.md) covers the test-only
-GitHub Actions deployment workflow, Bicep infrastructure, DefaultPlan2 hosting, PostgreSQL
-and required first-run identity setup. The deployable ZIP is tested independently
-of the source checkout. Production deployment is not configured.
+Pushes to `main` deploy the CI-tested server ZIP to TEST. The production
+infrastructure workflow previews or applies the App Service and PostgreSQL
+configuration on request. See the [Azure deployment guide](infrastructure/azure/README.md)
+for target resources, credentials and first-run commands.
 
 ## Known limitations
 

@@ -81,11 +81,12 @@ jobs:
         run: npm run test:dotnet
       - name: Test Azure bootstrap CLI without cloud access
         run: npm run test:azure
-      - name: Compile Azure Bicep templates
+      - name: Compile and check TEST and production Bicep targets
         run: |
           az bicep install --version v0.46.1
           az bicep build --file infrastructure/azure/main.bicep --outfile "$RUNNER_TEMP/caes-ai-main.json"
           az bicep build --file infrastructure/azure/bootstrap.bicep --outfile "$RUNNER_TEMP/caes-ai-bootstrap.json"
+          node scripts/azure/test-templates.mjs "$HOME/.azure/bin/bicep"
       - name: Verify the App Service package against PostgreSQL
         env:
           RELEASE_SHA: ${{ github.sha }}

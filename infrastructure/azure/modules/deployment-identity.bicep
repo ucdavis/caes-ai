@@ -1,14 +1,16 @@
 param federatedSubject string
+param suffix string
+param environmentName string
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
-  name: 'id-caes-ai-github-test'
+  name: 'id-caes-ai-github-${suffix}'
   location: resourceGroup().location
-  tags: { application: 'caes-ai', environment: 'test' }
+  tags: { application: 'caes-ai', environment: environmentName }
 }
 
 resource federation 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2024-11-30' = {
   parent: identity
-  name: 'github-test'
+  name: 'github-${suffix}'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
     subject: federatedSubject

@@ -22,15 +22,17 @@ const command = path.basename(process.argv[1]);
 appendFileSync(process.env.CALL_LOG, JSON.stringify({command, args}) + '\\n');
 const scenario = process.env.SCENARIO;
 if (args[0] === 'account') {
-  console.log(JSON.stringify({id: '105dede4-4731-492e-8c28-5121226319b0',
+  console.log(JSON.stringify({id: scenario === 'wrong-subscription' ? 'wrong' : args[3],
     tenantId: scenario === 'wrong-tenant' ? 'wrong' : 'a8046f64-66c0-4f00-9046-c8daf92ff62b', state: 'Enabled'}));
 } else if (args[0] === 'api') {
   if (scenario === 'missing-environment') process.exit(1);
-  console.log('{}');
+  if (args[1].endsWith('/deployment-branch-policies')) {
+    console.log(JSON.stringify({total_count: 1, branch_policies: [{type: 'branch', name: scenario === 'wrong-branch' ? '*' : 'main'}]}));
+  } else console.log(JSON.stringify({deployment_branch_policy: {custom_branch_policies: true}}));
 } else if (args[2] === 'create') {
   if (scenario === 'azure-failure') process.exit(1);
   console.log(JSON.stringify({deploymentGuardPassed: {value: scenario !== 'guard-failure'},
-    resourceGroup: {value: 'rg-caes-ai-test'}, clientId: {value: '${clientId}'}}));
+    resourceGroup: {value: args.includes('targetEnvironment=production') ? 'rg-caes-ai-prod' : 'rg-caes-ai-test'}, clientId: {value: '${clientId}'}}));
 } else if (args[0] === 'variable' && scenario === 'github-failure') process.exit(1);
 `;
   for (const command of ['az', 'gh']) writeFileSync(path.join(dir, command), fakeCli, { mode: 0o700 });
@@ -57,7 +59,7 @@ if (args[0] === 'account') {
 
 test('help and invalid targets never invoke a CLI', () => {
   assert.equal(run(['--help']).status, 0);
-  for (const args of [[], ['production', '--apply'], ['test'], ['test', '--apply', '--what-if']]) {
+  for (const args of [[], ['unknown', '--apply'], ['test'], ['test', '--apply', '--what-if']]) {
     const result = run(args);
     assert.equal(result.status, 1);
     assert.deepEqual(result.calls, []);
@@ -74,7 +76,7 @@ test('preview only inspects the configured account and runs what-if', () => {
 });
 
 test('wrong tenant and inaccessible GitHub environment stop before deployment', () => {
-  for (const scenario of ['wrong-tenant', 'missing-environment']) {
+  for (const scenario of ['wrong-tenant', 'wrong-subscription', 'missing-environment']) {
     const result = run(['test', '--apply'], scenario);
     assert.equal(result.status, 1);
     assert.ok(result.calls.every(({ args }) => args[0] !== 'deployment'));
@@ -103,4 +105,27 @@ test('GitHub failure after Azure success reports recovery information', () => {
   assert.equal(result.status, 1);
   assert.match(result.output, /Azure is ready, but saving AZURE_CLIENT_ID failed/);
   assert.ok(result.output.includes(clientId));
+});
+
+test('production bootstrap targets its subscription and GitHub environment', () => {
+  for (const mode of ['--what-if', '--apply']) {
+    const { status, output, calls } = run(['production', mode]);
+    assert.equal(status, 0, output);
+    const deployment = calls.find(({ args }) => args[0] === 'deployment').args;
+    assert.equal(deployment[deployment.indexOf('--subscription') + 1], '003283b1-cc5e-417a-b037-01ff3c05537b');
+    assert.ok(deployment.includes('targetEnvironment=production'));
+    const github = calls.filter(({ command }) => command === 'gh');
+    if (mode === '--what-if') assert.deepEqual(github, []);
+    else {
+      assert.ok(github[0].args.includes('repos/ucdavis/caes-ai/environments/production'));
+      assert.deepEqual(github.at(-1).args.slice(-4), ['--env', 'production', '--body', clientId]);
+    }
+  }
+});
+
+test('production refuses to grant Azure access to an unrestricted GitHub branch', () => {
+  const result = run(['production', '--apply'], 'wrong-branch');
+  assert.equal(result.status, 1);
+  assert.match(result.output, /Restrict the production GitHub environment/);
+  assert.ok(result.calls.every(({ args }) => args[0] !== 'deployment' && args[0] !== 'variable'));
 });

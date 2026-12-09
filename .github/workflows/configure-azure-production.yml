@@ -1,0 +1,102 @@
+name: Configure Azure production
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Preview or apply production infrastructure and App Service settings
+        type: choice
+        options: [preview, apply]
+        default: preview
+        required: true
+      previewed_commit:
+        description: For apply, enter the full commit SHA from the reviewed preview
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-production
+  queue: max
+
+jobs:
+  configure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Read the production target
+        id: target
+        run: |
+          jq -r '
+            "tenant=\(.tenant)",
+            "subscription=\(.environments.production.subscription)",
+            "group=\(.environments.production.resourceGroup)",
+            "postgres=\(.environments.production.postgresServerName)"' infrastructure/azure/targets.json >> "$GITHUB_OUTPUT"
+      - uses: azure/login@7ddb5af1ef8758cf1353cf3b42f940aee27ba21c # v3.0.2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ steps.target.outputs.tenant }}
+          subscription-id: ${{ steps.target.outputs.subscription }}
+      - name: Preview or apply the production templates
+        env:
+          PREVIEWED_COMMIT: ${{ inputs.previewed_commit }}
+          POSTGRES_NAME: ${{ steps.target.outputs.postgres }}
+          OPERATION: ${{ inputs.operation }}
+          GH_TOKEN: ${{ github.token }}
+          AZURE_SUBSCRIPTION_ID: ${{ steps.target.outputs.subscription }}
+          RESOURCE_GROUP: ${{ steps.target.outputs.group }}
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CALLBACK_SIGNING_KEYS_JSON: ${{ secrets.CALLBACK_SIGNING_KEYS_JSON }}
+          CAES_AI_GITHUB_MCP_TOKEN: ${{ secrets.CAES_AI_GITHUB_MCP_TOKEN }}
+          OPENAI_DEFAULT_MODEL: ${{ vars.OPENAI_DEFAULT_MODEL }}
+          OPENAI_ALLOWED_MODELS: ${{ vars.OPENAI_ALLOWED_MODELS }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          CAES_AI_TOOL_TIMEOUT_MS: ${{ vars.CAES_AI_TOOL_TIMEOUT_MS }}
+          CAES_AI_MAX_CACHED_TOOLS: ${{ vars.CAES_AI_MAX_CACHED_TOOLS }}
+          OTEL_EXPORTER_OTLP_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_ENDPOINT }}
+          OTEL_EXPORTER_OTLP_HEADERS: ${{ secrets.OTEL_EXPORTER_OTLP_HEADERS }}
+        run: |
+          set -euo pipefail
+          : "${OTEL_EXPORTER_OTLP_ENDPOINT:?Set the production telemetry endpoint in the GitHub environment.}"
+          parameter_file="$(mktemp "$RUNNER_TEMP/caes-ai-prod.XXXXXX")"
+          trap 'rm -f "$parameter_file"' EXIT
+          node scripts/azure/parameters.mjs "$parameter_file"
+          # Azure cannot shrink storage that has already grown.
+          storage_size="$(az postgres flexible-server list --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP" \
+            --query "[?name=='$POSTGRES_NAME'].{size:storage.storageSizeGb}" -o json | jq -er '
+              if length == 0 then 32
+              elif length == 1 then .[0].size | select(type == "number" and . >= 32)
+              else error("Unexpected PostgreSQL server list")
+              end')"
+          args=(--subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP"
+                --name "caes-ai-prod-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+                --template-file infrastructure/azure/main.bicep --parameters "@$parameter_file" targetEnvironment=production "postgresStorageSizeGB=$storage_size")
+          case "$OPERATION" in
+            preview)
+              echo "Production infrastructure preview for commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              az deployment group what-if "${args[@]}" --result-format ResourceIdOnly --no-pretty-print \
+                --query '{changes:changes[].{action:changeType,resource:resourceId},diagnostics:diagnostics[].{level:level,code:code}}' -o json
+              ;;
+            apply)
+              current_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+              test "$PREVIEWED_COMMIT" = "$GITHUB_SHA" || { echo 'Enter the commit SHA shown in the reviewed preview.'; exit 1; }
+              test "$current_sha" = "$GITHUB_SHA" || { echo 'main advanced. Preview the current commit before applying.'; exit 1; }
+              az deployment group create "${args[@]}" --query properties.outputs.deploymentGuardPassed.value -o json | jq -e '. == true'
+              ;;
+            *) exit 1 ;;
+          esac
