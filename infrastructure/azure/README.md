@@ -145,14 +145,16 @@ Every push to `main` starts **Deploy Azure test**. Its build job runs the full C
 suite and retains the server ZIP it smoke-tested. The deploy job downloads that
 artifact by ID. TEST runs queue so deployments and configuration updates run one
 at a time. The current tip of `main` can deploy even when TEST is empty or
-unavailable. Before an older queued run can apply Bicep or upload its ZIP, the
+unavailable. Before an older application-only run can upload its ZIP, the
 workflow reads the deployed commit from the TEST app's `/health` endpoint. The
 queued commit must still be on `main` and include the deployed commit in its
 history, or match it exactly.
 
 For the initial deployment or an intentional infrastructure or app settings change,
 dispatch the workflow on `main` with Bicep enabled. This applies the templates
-after CI passes and before the ZIP upload.
+after CI passes and before the ZIP upload. The deploy job checks that the run's
+commit is still the tip of `main` before either step. A cancelled deployment can
+leave new settings in TEST while `/health` still reports the previous ZIP.
 
 ```bash
 gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
@@ -198,10 +200,10 @@ The database tests and package smoke test require the isolated local database
 from the root README. They do not read the development `.env` or use a provider key.
 
 Use **Re-run failed jobs** to retry a failed deployment with the successful build
-job's artifact. Retries use the same release check as first attempts. If TEST
-has advanced past the run, the workflow cannot establish release order, or the
-artifact has expired, dispatch a fresh run on `main`. Enable Bicep again if the
-configuration change is still needed.
+job's artifact. If `main` has advanced since a configuration request, dispatch a
+new run on `main` with Bicep enabled. For an application-only retry, dispatch a
+fresh run if TEST has advanced past the run or the workflow cannot establish
+release order. An expired artifact also requires a fresh run.
 
 An older package must support the database schema left by migrations already
 applied. PostgreSQL backups do not back up

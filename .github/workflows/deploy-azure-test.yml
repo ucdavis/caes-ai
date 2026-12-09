@@ -39,6 +39,7 @@ jobs:
       AZURE_TENANT_ID: a8046f64-66c0-4f00-9046-c8daf92ff62b
       RESOURCE_GROUP: rg-caes-ai-test
       RELEASE_SHA: ${{ github.sha }}
+      CONFIGURE_INFRASTRUCTURE: ${{ github.event_name == 'workflow_dispatch' && inputs.configure_infrastructure }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,11 +75,12 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/compare/$1...$2?per_page=1" --jq '.status'
           }
           main_status="$(compare "$RELEASE_SHA" main)"
-          case "$main_status" in
-            identical) exit 0 ;;
-            ahead) ;;
-            *) echo 'Could not confirm that the candidate is on main.'; exit 1 ;;
-          esac
+          if [[ "$main_status" == identical ]]; then exit 0; fi
+          if [[ "$CONFIGURE_INFRASTRUCTURE" == true ]]; then
+            echo 'Configuration requires the current main commit. Dispatch Deploy Azure test again on main with Bicep enabled.'
+            exit 1
+          fi
+          [[ "$main_status" == ahead ]] || { echo 'Could not confirm that the candidate is on main.'; exit 1; }
           app="$(bash scripts/azure/resolve-test-app.sh)"
           host="$(jq -er '.host' <<< "$app")"
           deployed_sha="$(curl --fail --silent --show-error --location --max-redirs 0 --max-time 10 "https://$host/health" | jq -er '.releaseSha')"
@@ -89,7 +91,7 @@ jobs:
             *) echo 'Could not confirm that the candidate includes the TEST release. Dispatch a fresh run on main.'; exit 1 ;;
           esac
       - name: Apply test infrastructure and configuration
-        if: github.event_name == 'workflow_dispatch' && inputs.configure_infrastructure
+        if: env.CONFIGURE_INFRASTRUCTURE == 'true'
         env:
           POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
