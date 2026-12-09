@@ -455,6 +455,26 @@ describe("session API", () => {
     expect(compile).not.toHaveBeenCalled();
   });
 
+  it("compiles both schemas on open and chat when the cache budget is zero", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({
+      config: { ...config, maximumCachedTools: 0 }, applicationRegistry, modelProvider: scriptedModelProvider,
+    });
+    apps.push(app);
+    const tool = { ...sessionRequest.tools[0]!, execution: "client" };
+    const bothSchemas = expect.arrayContaining([[tool.inputSchema], [tool.dataSchema]]);
+
+    const created = await openSession(app, [tool]);
+    expect(created.statusCode).toBe(201);
+    expect(compile.mock.calls).toEqual(bothSchemas);
+    compile.mockClear();
+
+    const chat = await continueChat(app, created.json(), { items: [] });
+    expect(chat.statusCode).toBe(200);
+    expect(chat.body).toContain("RUN_FINISHED");
+    expect(compile.mock.calls).toEqual(bothSchemas);
+  });
+
   it("accepts a manifest larger than the cache without evicting a cached session", async () => {
     const compile = vi.spyOn(protocol, "compileToolSchema");
     const app = buildApp({ config: { ...config, maximumCachedTools: 1 }, applicationRegistry,

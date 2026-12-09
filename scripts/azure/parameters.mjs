@@ -19,6 +19,7 @@ for (const [parameter, variable] of Object.entries({
   githubMcpToken: 'CAES_AI_GITHUB_MCP_TOKEN',
   openAiBaseUrl: 'OPENAI_BASE_URL',
   toolTimeoutMs: 'CAES_AI_TOOL_TIMEOUT_MS',
+  maximumCachedTools: 'CAES_AI_MAX_CACHED_TOOLS',
 })) {
   if (process.env[variable]) parameters[parameter] = { value: process.env[variable] };
 }
