@@ -28,10 +28,9 @@ protected persistent callback signing material and the team's OTEL destination.
 Verify readiness, migrations, JWKS verification, session continuity after a restart,
 and a complete Walter request through the deployed services.
 
-Each push to `main` runs CI and deploys its verified server ZIP to Azure TEST
-after the checks pass. Package publishing requires a separate manual run. See
-the [Azure guide](../infrastructure/azure/README.md) for the initial deployment
-identity and provider credential requirements.
+For the TEST deployment identity and provider credentials, see the
+[Azure deployment guide](../infrastructure/azure/README.md). The
+[package release guide](package-releases.md) covers publishing the beta libraries.
 
 ## Scope decisions
 

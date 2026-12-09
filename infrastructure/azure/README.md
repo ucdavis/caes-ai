@@ -144,11 +144,11 @@ old keys for verification overlap and update the configured ring through Bicep.
 Every push to `main` starts **Deploy Azure test**. Its build job runs the full CI
 suite and retains the server ZIP it smoke-tested. The deploy job downloads that
 artifact by ID. TEST runs queue so deployments and configuration updates run one
-at a time. The current tip of `main` can deploy even when TEST is empty or
-unavailable. Before an older application-only run can upload its ZIP, the
-workflow reads the deployed commit from the TEST app's `/health` endpoint. The
-queued commit must still be on `main` and include the deployed commit in its
-history, or match it exactly.
+at a time. If the run's commit is the current tip of `main`, the release-order
+check passes without querying TEST. For an older application-only run, the
+workflow reads the deployed commit from the TEST app's `/health` endpoint.
+The queued commit must still be on `main` and must match or descend from the
+deployed commit.
 
 For the initial deployment or an intentional infrastructure or app settings change,
 dispatch the workflow on `main` with Bicep enabled. This applies the templates
