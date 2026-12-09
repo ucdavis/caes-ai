@@ -1,11 +1,11 @@
 # GitHub automation
 
-[ci.yml](workflows/ci.yml) runs on pull requests, pushes to `main`, and manual
-dispatch. It installs Node.js, npm 11.19.1 and .NET, verifies dependency compatibility, then runs application builds,
+Pull requests and manual CI runs use [ci.yml](workflows/ci.yml) directly. Every
+push to `main` runs the same checks as the first job of **Deploy Azure test**. CI installs
+Node.js, npm 11.19.1 and .NET, verifies dependencies, then runs application builds,
 type, migration, lint and formatting checks, tests and all three local package
 commands. These are the same checks available through `npm run check` and
-`npm run build`, with separate CI steps so failures are easy to find. It neither
-publishes packages nor deploys the service.
+`npm run build`, with separate CI steps so failures are easy to find.
 
 The **Test JavaScript packages and PostgreSQL persistence** step runs
 `npm run test:js`. The job sets `CAES_AI_TEST_DATABASE_URL` to connect the
@@ -28,9 +28,8 @@ confirm that the configured signing key stays stable.
 **Test Azure bootstrap CLI without cloud access** checks preview, target validation,
 deployment failures and GitHub variable updates using fake Azure and GitHub CLIs.
 
-[deploy-azure-test.yml](workflows/deploy-azure-test.yml) is a manual, `main`-only
-workflow. A local `npm run azure:bootstrap -- test --apply` first creates the
-deployment identity through Bicep and saves its client ID in GitHub. Subsequent
-deployment uses Actions for Bicep infrastructure and app settings, then uploads
-the prebuilt ZIP and checks the deployed service. Only test is configured.
-See the [Azure guide](../infrastructure/azure/README.md).
+[Deploy Azure test](workflows/deploy-azure-test.yml) deploys the ZIP retained by
+the successful build job in the same run. Pushes to `main` deploy automatically.
+A manual run on `main` can also apply Bicep and App Service settings before the
+upload. See the [Azure guide](../infrastructure/azure/README.md) for first-time
+setup, retries and the live service checks.
