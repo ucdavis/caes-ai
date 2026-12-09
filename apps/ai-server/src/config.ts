@@ -1,5 +1,7 @@
 import type { ReasoningEffort } from "@ucdavis/caes-ai-protocol";
 
+export const defaultMaximumCachedTools = 320;
+
 export interface ServerConfig {
   host: string;
   releaseSha?: string | undefined;
@@ -7,6 +9,7 @@ export interface ServerConfig {
   publicBaseUrl: string;
   sessionTtlMs: number;
   sessionSweepIntervalMs: number;
+  maximumCachedTools?: number;
   maximumActiveSessions: number;
   maximumSessionsPerApplication: number;
   defaultModel: string;
@@ -113,6 +116,12 @@ export function loadConfig(): ServerConfig {
       60_000,
       1_000,
       60 * 60 * 1_000,
+    ),
+    maximumCachedTools: integerEnvironment(
+      "CAES_AI_MAX_CACHED_TOOLS",
+      defaultMaximumCachedTools,
+      0,
+      Number.MAX_SAFE_INTEGER,
     ),
     maximumActiveSessions: integerEnvironment(
       "CAES_AI_MAX_ACTIVE_SESSIONS",

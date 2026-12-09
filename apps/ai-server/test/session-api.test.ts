@@ -440,10 +440,42 @@ describe("session API", () => {
     expect(compile.mock.calls.filter(([schema]) => schema.invalidKeyword === true)).toHaveLength(2);
   });
 
+  it("keeps more than one full manifest warm with the default cache budget", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider });
+    apps.push(app);
+    const tools = Array.from({ length: 32 }, (_, i) => ({ ...sessionRequest.tools[0]!, name: `tool_${i}` }));
+    for (const key of [applicationKey, "other-application-secret"]) {
+      expect((await openSession(app, tools, key)).statusCode).toBe(201);
+    }
+    compile.mockClear();
+    for (const key of [applicationKey, "other-application-secret"]) {
+      expect((await openSession(app, tools, key)).statusCode).toBe(201);
+    }
+    expect(compile).not.toHaveBeenCalled();
+  });
+
+  it("accepts a manifest larger than the cache without evicting a cached session", async () => {
+    const compile = vi.spyOn(protocol, "compileToolSchema");
+    const app = buildApp({ config: { ...config, maximumCachedTools: 1 }, applicationRegistry,
+      modelProvider: scriptedModelProvider });
+    apps.push(app);
+    const tool = { ...sessionRequest.tools[0]!, execution: "client" };
+    const cached = await openSession(app, [tool]);
+    expect(cached.statusCode).toBe(201);
+    const oversized = await openSession(app, [tool, { ...tool, name: "other_tool" }]);
+    expect(oversized.statusCode).toBe(201);
+    compile.mockClear();
+    expect((await continueChat(app, cached.json(), { items: [] })).statusCode).toBe(200);
+    expect(compile).not.toHaveBeenCalled();
+    expect((await continueChat(app, oversized.json(), { items: [] })).statusCode).toBe(200);
+    expect(compile).toHaveBeenCalledTimes(4);
+  });
+
   it("refreshes only authorized manifests and logs the request that recompiles an evicted entry", async () => {
     const compile = vi.spyOn(protocol, "compileToolSchema");
     const logs: string[] = [];
-    const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider,
+    const app = buildApp({ config: { ...config, maximumCachedTools: 3 }, applicationRegistry, modelProvider: scriptedModelProvider,
       logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
     });
     apps.push(app);
@@ -465,7 +497,7 @@ describe("session API", () => {
 
     expect((await continueChat(app, a, validData)).statusCode).toBe(200);
     await denyAccessToB();
-    const large = Array.from({ length: 31 }, (_, i) => ({ ...tool, name: `tool_${i}` }));
+    const large = Array.from({ length: 2 }, (_, i) => ({ ...tool, name: `tool_${i}` }));
     expect((await openSession(app, large)).statusCode).toBe(201);
     compile.mockClear();
     await denyAccessToB();

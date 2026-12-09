@@ -16,7 +16,7 @@ import { compileToolSchema } from "@ucdavis/caes-ai-protocol";
 import type { FastifyBaseLogger } from "fastify";
 
 import type { RegisteredApplication } from "./applications/registry.js";
-import type { ServerConfig } from "./config.js";
+import { defaultMaximumCachedTools, type ServerConfig } from "./config.js";
 import { databaseOperation } from "./database/diagnostics.js";
 import { githubToolNames } from "./mcp/github.js";
 import type { ModelProvider } from "./providers/model-provider.js";
@@ -100,9 +100,6 @@ export function hashManifest(tools: ApplicationToolManifest[]): string {
 export function compareEffort(left: ReasoningEffort, right: ReasoningEffort): number {
   return effortOrder.indexOf(left) - effortOrder.indexOf(right);
 }
-
-// One maximum-size v1 manifest, or several smaller manifests, per server process.
-const maximumCachedTools = 32;
 
 export class SessionStore {
   readonly #compiledManifests = new Map<string, readonly CompiledTool[]>();
@@ -327,6 +324,7 @@ export class SessionStore {
       }
     });
     Object.freeze(tools);
+    const maximumCachedTools = this.config.maximumCachedTools ?? defaultMaximumCachedTools;
     if (tools.length <= maximumCachedTools) {
       for (const [oldest, entry] of this.#compiledManifests) {
         if (this.#cachedToolCount + tools.length <= maximumCachedTools) break;
