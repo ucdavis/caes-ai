@@ -22,6 +22,7 @@ jobs:
       retain_server_zip: true
 
   deploy:
+    name: Deploy to TEST
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 45
