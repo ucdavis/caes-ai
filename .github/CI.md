@@ -26,7 +26,7 @@ confirm that the configured signing key stays stable.
 **Test Azure bootstrap CLI without cloud access** checks preview, target validation,
 deployment failures and GitHub variable updates using fake Azure and GitHub CLIs.
 
-[Deploy Azure test](workflows/deploy-azure-test.yml) calls CI with
+[Deploy Azure](workflows/deploy-azure.yml) calls CI with
 `retain_server_zip` enabled. CI returns the tested ZIP's artifact ID to the
 deploy job. See the [Azure guide](../infrastructure/azure/README.md#deploy)
 for automatic deployments from `main`, manual configuration and retries.

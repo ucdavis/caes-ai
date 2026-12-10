@@ -173,7 +173,7 @@ step's subject claim when diagnosing a trust mismatch. The API's
 repositories. See [GitHub's OIDC reference](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims).
 If GitHub's OIDC subject customization or deployment permissions change, update
 the bootstrap Bicep and rerun the script. Ordinary infrastructure and server
-changes use **Deploy Azure test**. No separate bootstrap workflow or
+changes use **Deploy Azure**. No separate bootstrap workflow or
 `azure-bootstrap` GitHub environment is needed.
 
 ## GitHub environment settings
@@ -228,7 +228,7 @@ old keys for verification overlap and update the configured ring through Bicep.
 
 ## Deploy
 
-Every push to `main` starts **Deploy Azure test**. Its build job runs the full CI
+Every push to `main` starts **Deploy Azure**. Its build job runs the full CI
 suite and retains the server ZIP it smoke-tested. The deploy job downloads that
 artifact by ID. TEST runs queue so deployments and configuration updates run one
 at a time. If the run's commit is the current tip of `main`, the release-order
@@ -244,14 +244,14 @@ commit is still the tip of `main` before either step. A cancelled deployment can
 leave new settings in TEST while `/health` still reports the previous ZIP.
 
 ```bash
-gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
+gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main \
   -f configure_infrastructure=true
 ```
 
 For an application-only redeployment of the current `main`, use the default input.
 
 ```bash
-gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
+gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main \
   -f configure_infrastructure=false
 ```
 

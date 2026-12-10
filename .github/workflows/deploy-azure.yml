@@ -1,4 +1,4 @@
-name: Deploy Azure test
+name: Deploy Azure
 
 on:
   push:
@@ -76,7 +76,7 @@ jobs:
           main_status="$(compare "$RELEASE_SHA" main)"
           if [[ "$main_status" == identical ]]; then exit 0; fi
           if [[ "$CONFIGURE_INFRASTRUCTURE" == true ]]; then
-            echo 'Configuration requires the current main commit. Dispatch Deploy Azure test again on main with Bicep enabled.'
+            echo 'Configuration requires the current main commit. Dispatch Deploy Azure again on main with Bicep enabled.'
             exit 1
           fi
           [[ "$main_status" == ahead ]] || { echo 'Could not confirm that the candidate is on main.'; exit 1; }
