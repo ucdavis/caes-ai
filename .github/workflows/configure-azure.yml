@@ -1,32 +1,44 @@
-name: Configure Azure production
+name: Configure Azure
 
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: GitHub environment and Azure target to configure
+        type: choice
+        options: [test, production]
+        default: test
+        required: true
       operation:
-        description: Preview or apply production infrastructure and App Service settings
+        description: Preview or apply Azure infrastructure and App Service settings
         type: choice
         options: [preview, apply]
         default: preview
         required: true
       previewed_commit:
-        description: For apply, enter the full commit SHA from the reviewed preview
+        description: For production apply, enter the full commit SHA from the reviewed preview
         type: string
         required: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: azure-production
-  queue: max
-
 jobs:
-  configure:
+  check:
     if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  configure:
+    name: Configure ${{ inputs.environment }}
+    needs: check
+    concurrency:
+      group: azure-${{ inputs.environment }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    environment: production
+    environment: ${{ inputs.environment }}
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
     permissions:
       contents: read
       id-token: write
@@ -38,20 +50,20 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Read the production target
+      - name: Read the Azure target
         id: target
         run: |
-          jq -r '
+          jq -er --arg target "$TARGET_ENVIRONMENT" '
             "tenant=\(.tenant)",
-            "subscription=\(.environments.production.subscription)",
-            "group=\(.environments.production.resourceGroup)",
-            "postgres=\(.environments.production.postgresServerName)"' infrastructure/azure/targets.json >> "$GITHUB_OUTPUT"
+            "subscription=\(.environments[$target].subscription)",
+            "group=\(.environments[$target].resourceGroup)",
+            "postgres=\(.environments[$target].postgresServerName)"' infrastructure/azure/targets.json >> "$GITHUB_OUTPUT"
       - uses: azure/login@7ddb5af1ef8758cf1353cf3b42f940aee27ba21c # v3.0.2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ steps.target.outputs.tenant }}
           subscription-id: ${{ steps.target.outputs.subscription }}
-      - name: Preview or apply the production templates
+      - name: Preview or apply Azure configuration
         env:
           PREVIEWED_COMMIT: ${{ inputs.previewed_commit }}
           POSTGRES_NAME: ${{ steps.target.outputs.postgres }}
@@ -72,30 +84,36 @@ jobs:
           OTEL_EXPORTER_OTLP_HEADERS: ${{ secrets.OTEL_EXPORTER_OTLP_HEADERS }}
         run: |
           set -euo pipefail
-          : "${OTEL_EXPORTER_OTLP_ENDPOINT:?Set the production telemetry endpoint in the GitHub environment.}"
-          parameter_file="$(mktemp "$RUNNER_TEMP/caes-ai-prod.XXXXXX")"
+          parameter_file="$(mktemp "$RUNNER_TEMP/caes-ai-config.XXXXXX")"
           trap 'rm -f "$parameter_file"' EXIT
           node scripts/azure/parameters.mjs "$parameter_file"
-          # Azure cannot shrink storage that has already grown.
-          storage_size="$(az postgres flexible-server list --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP" \
-            --query "[?name=='$POSTGRES_NAME'].{size:storage.storageSizeGb}" -o json | jq -er '
-              if length == 0 then 32
-              elif length == 1 then .[0].size | select(type == "number" and . >= 32)
-              else error("Unexpected PostgreSQL server list")
-              end')"
           args=(--subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP"
-                --name "caes-ai-prod-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-                --template-file infrastructure/azure/main.bicep --parameters "@$parameter_file" targetEnvironment=production "postgresStorageSizeGB=$storage_size")
+                --name "caes-ai-${TARGET_ENVIRONMENT}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+                --template-file infrastructure/azure/main.bicep --parameters "@$parameter_file" "targetEnvironment=$TARGET_ENVIRONMENT")
+          if [[ "$TARGET_ENVIRONMENT" == production ]]; then
+            : "${OTEL_EXPORTER_OTLP_ENDPOINT:?Set the production telemetry endpoint in the GitHub environment.}"
+            # Azure cannot shrink storage that has already grown.
+            storage_size="$(az postgres flexible-server list --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP" \
+              --query "[?name=='$POSTGRES_NAME'].{size:storage.storageSizeGb}" -o json | jq -er '
+                if length == 0 then 32
+                elif length == 1 then .[0].size | select(type == "number" and . >= 32)
+                else error("Unexpected PostgreSQL server list")
+                end')"
+            args+=("postgresStorageSizeGB=$storage_size")
+          fi
           case "$OPERATION" in
             preview)
-              echo "Production infrastructure preview for commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              echo "$TARGET_ENVIRONMENT infrastructure preview for commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
               az deployment group what-if "${args[@]}" --result-format ResourceIdOnly --no-pretty-print \
                 --query '{changes:changes[].{action:changeType,resource:resourceId},diagnostics:diagnostics[].{level:level,code:code}}' -o json
               ;;
             apply)
               current_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-              test "$PREVIEWED_COMMIT" = "$GITHUB_SHA" || { echo 'Enter the commit SHA shown in the reviewed preview.'; exit 1; }
-              test "$current_sha" = "$GITHUB_SHA" || { echo 'main advanced. Preview the current commit before applying.'; exit 1; }
+              if [[ "$TARGET_ENVIRONMENT" == production && "$PREVIEWED_COMMIT" != "$GITHUB_SHA" ]]; then
+                echo 'Enter the commit SHA shown in the reviewed production preview.'
+                exit 1
+              fi
+              test "$current_sha" = "$GITHUB_SHA" || { echo 'main advanced. Run Configure Azure on the current commit.'; exit 1; }
               az deployment group create "${args[@]}" --query properties.outputs.deploymentGuardPassed.value -o json | jq -e '. == true'
               ;;
             *) exit 1 ;;
