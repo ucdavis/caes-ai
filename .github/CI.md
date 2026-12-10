@@ -29,10 +29,11 @@ deployment failures and GitHub variable updates using fake Azure and GitHub CLIs
 [Deploy Azure](workflows/deploy-azure.yml) calls CI with
 `retain_server_zip` enabled. CI returns the tested ZIP's artifact ID to the
 deploy job. See the [Azure guide](../infrastructure/azure/README.md#deploy)
-for automatic deployments from `main`, manual configuration and retries.
+for automatic deployments from `main` and retries.
 
-[Configure Azure production](workflows/configure-azure-production.yml) runs on
-manual dispatch from `main`. The default operation previews infrastructure.
+[Configure Azure](workflows/configure-azure.yml) runs on manual dispatch from
+`main`. Select `test` or `production` and choose whether to preview or apply
+infrastructure and app settings. The default is a TEST preview.
 CI compiles the shared templates and evaluates both targets offline, including
 cross-environment rejection. See [production setup](../infrastructure/azure/README.md#production-setup).
 
