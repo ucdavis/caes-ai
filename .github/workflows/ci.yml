@@ -13,12 +13,15 @@ on:
       server_artifact_id:
         description: Artifact ID of the smoke-tested App Service ZIP.
         value: ${{ jobs.check.outputs.server_artifact_id }}
+      server_artifact_digest:
+        description: SHA-256 of the uploaded Actions artifact.
+        value: ${{ jobs.check.outputs.server_artifact_digest }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ inputs.retain_server_zip && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +31,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       server_artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      server_artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     services:
       postgres:
         image: postgres:17-alpine

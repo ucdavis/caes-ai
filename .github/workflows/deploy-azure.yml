@@ -1,4 +1,4 @@
-name: Deploy Azure test
+name: Deploy Azure
 
 on:
   push:
@@ -14,10 +14,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: azure-test
-  queue: max
-
 jobs:
   check:
     if: github.ref == 'refs/heads/main'
@@ -29,6 +25,9 @@ jobs:
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    concurrency:
+      group: azure-test
+      queue: max
     environment: test
     permissions:
       contents: read
@@ -77,7 +76,7 @@ jobs:
           main_status="$(compare "$RELEASE_SHA" main)"
           if [[ "$main_status" == identical ]]; then exit 0; fi
           if [[ "$CONFIGURE_INFRASTRUCTURE" == true ]]; then
-            echo 'Configuration requires the current main commit. Dispatch Deploy Azure test again on main with Bicep enabled.'
+            echo 'Configuration requires the current main commit. Dispatch Deploy Azure again on main with Bicep enabled.'
             exit 1
           fi
           [[ "$main_status" == ahead ]] || { echo 'Could not confirm that the candidate is on main.'; exit 1; }
@@ -127,21 +126,7 @@ jobs:
       - name: Wait for SCM readiness
         env:
           WEB_APP_NAME: ${{ steps.app.outputs.name }}
-        run: |
-          set -euo pipefail
-          ready_count=0
-          for _ in {1..30}; do
-            status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "https://${WEB_APP_NAME}.scm.azurewebsites.net/api/settings" || true)"
-            if [[ "$status" == 200 || "$status" == 401 ]]; then
-              ready_count=$((ready_count + 1))
-              if (( ready_count >= 2 )); then exit 0; fi
-            else
-              ready_count=0
-            fi
-            sleep 5
-          done
-          echo 'SCM did not become ready.'
-          exit 1
+        run: bash scripts/azure/wait-for-scm.sh
       - name: Deploy the built package
         uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3
         with:
@@ -162,5 +147,79 @@ jobs:
       - name: Record the deployment
         env:
           APP_URL: ${{ steps.app.outputs.url }}
+          ARTIFACT_ID: ${{ needs.check.outputs.server_artifact_id }}
+          DIGEST: ${{ needs.check.outputs.server_artifact_digest }}
         run: |
+          echo "Artifact $ARTIFACT_ID · SHA-256 $DIGEST" >> "$GITHUB_STEP_SUMMARY"
           printf 'Test service: %s\n\nCommit: %s\n\nVerified PostgreSQL readiness, session authentication and public JWKS.\n' "$APP_URL" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    name: Promote to production
+    needs: [check, deploy]
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: azure-production
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the ZIP deployed to TEST
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.check.outputs.server_artifact_id }}
+          digest-mismatch: error
+          path: artifacts
+      - name: Check the packaged commit
+        shell: bash
+        run: unzip -p artifacts/caes-ai-server.zip release.json | jq -se --arg sha "$RELEASE_SHA" 'length == 1 and .[0].commit == $sha'
+      - name: Read the production target
+        id: target
+        run: |
+          jq -r '"tenant=\(.tenant)", "subscription=\(.environments.production.subscription)",
+                 "group=\(.environments.production.resourceGroup)"' infrastructure/azure/targets.json >> "$GITHUB_OUTPUT"
+      - uses: azure/login@7ddb5af1ef8758cf1353cf3b42f940aee27ba21c # v3.0.2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ steps.target.outputs.tenant }}
+          subscription-id: ${{ steps.target.outputs.subscription }}
+      - name: Resolve production App Service
+        id: app
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ steps.target.outputs.subscription }}
+          RESOURCE_GROUP: ${{ steps.target.outputs.group }}
+        run: |
+          app="$(bash scripts/azure/resolve-app.sh production)"
+          echo "name=$(jq -er '.name' <<< "$app")" >> "$GITHUB_OUTPUT"
+          echo "url=https://$(jq -er '.host' <<< "$app")" >> "$GITHUB_OUTPUT"
+      - name: Wait for SCM readiness
+        env:
+          WEB_APP_NAME: ${{ steps.app.outputs.name }}
+        run: bash scripts/azure/wait-for-scm.sh
+      - name: Deploy the approved ZIP
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3
+        with:
+          app-name: ${{ steps.app.outputs.name }}
+          package: artifacts/caes-ai-server.zip
+      - name: Restart after package activation
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ steps.target.outputs.subscription }}
+          RESOURCE_GROUP: ${{ steps.target.outputs.group }}
+          WEB_APP_NAME: ${{ steps.app.outputs.name }}
+        run: az webapp restart --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$RESOURCE_GROUP" --name "$WEB_APP_NAME"
+      - name: Verify the production release
+        env:
+          ARTIFACT_ID: ${{ needs.check.outputs.server_artifact_id }}
+          DIGEST: ${{ needs.check.outputs.server_artifact_digest }}
+          APP_URL: ${{ steps.app.outputs.url }}
+        run: |
+          node scripts/azure/verify-deployment.mjs
+          echo "Verified production commit \`$RELEASE_SHA\`, PostgreSQL readiness, session authentication and public JWKS at $APP_URL." >> "$GITHUB_STEP_SUMMARY"
+          echo "Run [$GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT) · Artifact $ARTIFACT_ID · SHA-256 $DIGEST" >> "$GITHUB_STEP_SUMMARY"

@@ -16,7 +16,9 @@ already added by autogrow. It runs in a single zone with HA and geo-redundant
 backup disabled.
 
 1. In GitHub, create the `production` environment and restrict deployments to the
-   `main` branch. Use an administrator's Azure login to preview the identity
+   `main` branch. Add `@ucdavis/caesdo-devs` as the required reviewer. One team
+   member approves jobs that use this environment, including infrastructure
+   previews and applies. Use an administrator's Azure login to preview the identity
    bootstrap. Check the subscription, `rg-caes-ai-prod` and Petunia in the output.
 
    ```bash
@@ -61,8 +63,7 @@ backup disabled.
 
 Repeat the preview and apply for later infrastructure or settings changes. If
 `main` advances, preview the new commit first. An apply refreshes the full set
-of App Service settings. Application ZIP promotion is tracked in
-[issue #35](https://github.com/ucdavis/caes-ai/issues/35).
+of App Service settings.
 
 ### Restore the production database
 
@@ -91,6 +92,19 @@ of App Service settings. Application ZIP promotion is tracked in
 
    Verify a record from the chosen recovery point before resuming traffic.
    Repeat the hostname check after the next configuration apply.
+
+## Promote a TEST release to production
+
+After TEST passes its live checks, the same workflow pauses at **Promote to
+production**. Its TEST job summary shows the commit, artifact ID and digest.
+A member of `@ucdavis/caesdo-devs` opens **Review deployments**, selects
+**production** and approves. GitHub downloads the same ZIP and verifies its
+digest. The production job deploys it on Petunia and checks the live commit,
+PostgreSQL readiness, session authentication and public signing keys.
+
+Later TEST runs can proceed while approval is pending. Approve the run for the
+commit you want to release. Complete the [Walter acceptance and rollback
+checks](https://github.com/ucdavis/caes-ai/issues/37) before the first promotion.
 
 ## TEST resources
 
@@ -159,7 +173,7 @@ step's subject claim when diagnosing a trust mismatch. The API's
 repositories. See [GitHub's OIDC reference](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims).
 If GitHub's OIDC subject customization or deployment permissions change, update
 the bootstrap Bicep and rerun the script. Ordinary infrastructure and server
-changes use **Deploy Azure test**. No separate bootstrap workflow or
+changes use **Deploy Azure**. No separate bootstrap workflow or
 `azure-bootstrap` GitHub environment is needed.
 
 ## GitHub environment settings
@@ -214,7 +228,7 @@ old keys for verification overlap and update the configured ring through Bicep.
 
 ## Deploy
 
-Every push to `main` starts **Deploy Azure test**. Its build job runs the full CI
+Every push to `main` starts **Deploy Azure**. Its build job runs the full CI
 suite and retains the server ZIP it smoke-tested. The deploy job downloads that
 artifact by ID. TEST runs queue so deployments and configuration updates run one
 at a time. If the run's commit is the current tip of `main`, the release-order
@@ -230,14 +244,14 @@ commit is still the tip of `main` before either step. A cancelled deployment can
 leave new settings in TEST while `/health` still reports the previous ZIP.
 
 ```bash
-gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
+gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main \
   -f configure_infrastructure=true
 ```
 
 For an application-only redeployment of the current `main`, use the default input.
 
 ```bash
-gh workflow run deploy-azure-test.yml --repo ucdavis/caes-ai --ref main \
+gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main \
   -f configure_infrastructure=false
 ```
 
