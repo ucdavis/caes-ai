@@ -16,7 +16,9 @@ already added by autogrow. It runs in a single zone with HA and geo-redundant
 backup disabled.
 
 1. In GitHub, create the `production` environment and restrict deployments to the
-   `main` branch. Use an administrator's Azure login to preview the identity
+   `main` branch. Add `@ucdavis/caesdo-devs` as the required reviewer. One team
+   member approves jobs that use this environment, including infrastructure
+   previews and applies. Use an administrator's Azure login to preview the identity
    bootstrap. Check the subscription, `rg-caes-ai-prod` and Petunia in the output.
 
    ```bash
@@ -61,8 +63,7 @@ backup disabled.
 
 Repeat the preview and apply for later infrastructure or settings changes. If
 `main` advances, preview the new commit first. An apply refreshes the full set
-of App Service settings. Application ZIP promotion is tracked in
-[issue #35](https://github.com/ucdavis/caes-ai/issues/35).
+of App Service settings.
 
 ### Restore the production database
 
@@ -91,6 +92,30 @@ of App Service settings. Application ZIP promotion is tracked in
 
    Verify a record from the chosen recovery point before resuming traffic.
    Repeat the hostname check after the next configuration apply.
+
+## Promote a TEST release to production
+
+1. Open [Deploy Azure test](https://github.com/ucdavis/caes-ai/actions/workflows/deploy-azure-test.yml)
+   and choose the successful run containing the release you want. Copy the numeric
+   run ID from its URL. Complete the [Walter and rollback checks](https://github.com/ucdavis/caes-ai/issues/37)
+   before the first production release.
+2. Open [Promote TEST to production](https://github.com/ucdavis/caes-ai/actions/workflows/promote-azure-production.yml),
+   choose **Run workflow** on `main` and enter the TEST run ID. The first job
+   lists the verified TEST attempt, commit, artifact ID and SHA-256 digest in
+   the run summary.
+3. A member of `@ucdavis/caesdo-devs` reviews that summary and selects
+   **Review deployments → production → Approve and deploy**. The job rechecks the
+   candidate and downloads the same ZIP by artifact ID. It verifies the digest
+   and packaged commit before signing in to Azure.
+4. Check the production job summary for the deployed commit, PostgreSQL readiness,
+   session authentication and public signing keys. A failed live check requires
+   investigation. To redeploy a previous release, select its verified TEST run
+   after confirming that its ZIP works with the current database schema.
+
+If the TEST artifact has expired, run **Deploy Azure test** again and promote
+the new run after its live checks pass. Older TEST runs also need their deploy
+job logs to identify the artifact. If a TEST run changes during approval,
+dispatch a fresh promotion so the team can review the new candidate.
 
 ## TEST resources
 

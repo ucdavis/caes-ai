@@ -127,21 +127,7 @@ jobs:
       - name: Wait for SCM readiness
         env:
           WEB_APP_NAME: ${{ steps.app.outputs.name }}
-        run: |
-          set -euo pipefail
-          ready_count=0
-          for _ in {1..30}; do
-            status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "https://${WEB_APP_NAME}.scm.azurewebsites.net/api/settings" || true)"
-            if [[ "$status" == 200 || "$status" == 401 ]]; then
-              ready_count=$((ready_count + 1))
-              if (( ready_count >= 2 )); then exit 0; fi
-            else
-              ready_count=0
-            fi
-            sleep 5
-          done
-          echo 'SCM did not become ready.'
-          exit 1
+        run: bash scripts/azure/wait-for-scm.sh
       - name: Deploy the built package
         uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3
         with:
@@ -159,7 +145,7 @@ jobs:
         env:
           APP_URL: ${{ steps.app.outputs.url }}
         run: node scripts/azure/verify-deployment.mjs
-      - name: Record the deployment
+      - name: Record verified TEST artifact ${{ needs.check.outputs.server_artifact_id }} SHA-256 ${{ needs.check.outputs.server_artifact_digest }}
         env:
           APP_URL: ${{ steps.app.outputs.url }}
         run: |

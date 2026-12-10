@@ -23,8 +23,8 @@ against PostgreSQL**. That check unpacks the server ZIP, starts its production
 entry point, verifies authentication and commit metadata, and restarts it to
 confirm that the configured signing key stays stable.
 
-**Test Azure bootstrap CLI without cloud access** checks preview, target validation,
-deployment failures and GitHub variable updates using fake Azure and GitHub CLIs.
+**Test Azure deployment scripts without cloud access** checks bootstrap and
+promotion against simulated Azure and GitHub CLI responses.
 
 [Deploy Azure test](workflows/deploy-azure-test.yml) calls CI with
 `retain_server_zip` enabled. CI returns the tested ZIP's artifact ID to the
@@ -35,3 +35,8 @@ for automatic deployments from `main`, manual configuration and retries.
 manual dispatch from `main`. The default operation previews infrastructure.
 CI compiles the shared templates and evaluates both targets offline, including
 cross-environment rejection. See [production setup](../infrastructure/azure/README.md#production-setup).
+
+[Promote TEST to production](workflows/promote-azure-production.yml) takes a
+successful TEST run ID. The team reviews the commit and artifact in GitHub
+before the production job deploys the verified ZIP.
+See [production promotion](../infrastructure/azure/README.md#promote-a-test-release-to-production).
