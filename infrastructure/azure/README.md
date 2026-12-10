@@ -95,27 +95,16 @@ of App Service settings.
 
 ## Promote a TEST release to production
 
-1. Open [Deploy Azure test](https://github.com/ucdavis/caes-ai/actions/workflows/deploy-azure-test.yml)
-   and choose the successful run containing the release you want. Copy the numeric
-   run ID from its URL. Complete the [Walter and rollback checks](https://github.com/ucdavis/caes-ai/issues/37)
-   before the first production release.
-2. Open [Promote TEST to production](https://github.com/ucdavis/caes-ai/actions/workflows/promote-azure-production.yml),
-   choose **Run workflow** on `main` and enter the TEST run ID. The first job
-   lists the verified TEST attempt, commit, artifact ID and SHA-256 digest in
-   the run summary.
-3. A member of `@ucdavis/caesdo-devs` reviews that summary and selects
-   **Review deployments → production → Approve and deploy**. The job rechecks the
-   candidate and downloads the same ZIP by artifact ID. It verifies the digest
-   and packaged commit before signing in to Azure.
-4. Check the production job summary for the deployed commit, PostgreSQL readiness,
-   session authentication and public signing keys. A failed live check requires
-   investigation. To redeploy a previous release, select its verified TEST run
-   after confirming that its ZIP works with the current database schema.
+After TEST passes its live checks, the same workflow pauses at **Promote to
+production**. Its TEST job summary shows the commit, artifact ID and digest.
+A member of `@ucdavis/caesdo-devs` opens **Review deployments**, selects
+**production** and approves. GitHub downloads the same ZIP and verifies its
+digest. The production job deploys it on Petunia and checks the live commit,
+PostgreSQL readiness, session authentication and public signing keys.
 
-If the TEST artifact has expired, run **Deploy Azure test** again and promote
-the new run after its live checks pass. Older TEST runs also need their deploy
-job logs to identify the artifact. If a TEST run changes during approval,
-dispatch a fresh promotion so the team can review the new candidate.
+Later TEST runs can proceed while approval is pending. Approve the run for the
+commit you want to release. Complete the [Walter acceptance and rollback
+checks](https://github.com/ucdavis/caes-ai/issues/37) before the first promotion.
 
 ## TEST resources
 

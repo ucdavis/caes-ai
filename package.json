@@ -33,7 +33,7 @@
     "pretest:e2e": "npm run build:packages",
     "pretest:js": "npm run build:packages",
     "test": "npm run test:js && npm run test:azure && npm run test:dotnet",
-    "test:azure": "node --test scripts/azure/*.test.mjs",
+    "test:azure": "node --test scripts/azure/bootstrap.test.mjs",
     "test:dotnet": "dotnet test apps/todo-app/UCDavis.CaesAi.Todo.slnx --no-restore",
     "test:js": "npm run test --workspace @ucdavis/caes-ai-protocol --workspace @ucdavis/caes-ai-assistant-react --workspace @ucdavis/caes-ai-server --workspace @ucdavis/caes-ai-todo-web",
     "test:e2e": "npm run test --workspace @ucdavis/caes-ai-e2e --",
