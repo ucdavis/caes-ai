@@ -172,8 +172,8 @@ step's subject claim when diagnosing a trust mismatch. The API's
 `use_immutable_subject: false` does not imply the older name-only format for new
 repositories. See [GitHub's OIDC reference](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims).
 If GitHub's OIDC subject customization or deployment permissions change, update
-the bootstrap Bicep and rerun the script. Ordinary infrastructure and server
-changes use **Deploy Azure**. No separate bootstrap workflow or
+the bootstrap Bicep and rerun the script. For routine changes, use **Configure Azure test** to update TEST infrastructure
+and **Deploy Azure** to release application code. No separate bootstrap workflow or
 `azure-bootstrap` GitHub environment is needed.
 
 ## GitHub environment settings
@@ -237,37 +237,28 @@ workflow reads the deployed commit from the TEST app's `/health` endpoint.
 The queued commit must still be on `main` and must match or descend from the
 deployed commit.
 
-For the initial deployment or an intentional infrastructure or app settings change,
-dispatch the workflow on `main` with Bicep enabled. This applies the templates
-after CI passes and before the ZIP upload. The deploy job checks that the run's
-commit is still the tip of `main` before either step. A cancelled deployment can
-leave new settings in TEST while `/health` still reports the previous ZIP.
+For first-time setup or changes to TEST infrastructure or app settings, run
+**Configure Azure test** on `main`. After CI passes, it applies Bicep at the
+current tip of `main`. For first-time setup, wait for configuration to finish
+before dispatching the application release.
 
 ```bash
-gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main \
-  -f configure_infrastructure=true
+gh workflow run configure-azure-test.yml --repo ucdavis/caes-ai --ref main
 ```
 
-For an application-only redeployment of the current `main`, use the default input.
+To redeploy the application from the current `main`:
 
 ```bash
-gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main \
-  -f configure_infrastructure=false
+gh workflow run deploy-azure.yml --repo ucdavis/caes-ai --ref main
 ```
 
-The deploy job verifies that the target app uses DefaultPlan2, waits for
-SCM, uploads the ZIP using Azure OIDC, restarts the app after package activation
-and then verifies:
+The deploy job verifies the target app uses DefaultPlan2, publishes the tested
+ZIP with the Azure Web Apps Deploy action, and checks the running service:
 
 - `/health` reports the exact deployed commit.
 - `/ready` can query PostgreSQL after startup migrations.
 - Unauthenticated session creation returns 401.
 - JWKS is available and contains only public ES256 key material.
-
-The explicit restart handles a first upload racing the empty site's cold start.
-App Service can fail to remount the new package into that starting container even
-when OneDeploy reports success. Restart runs after package activation, through
-Actions, so the new process starts with the complete package already present.
 
 These checks do not call OpenAI or prove an application callback. Register a real
 application and perform a complete chat/tool request separately. The Todo example
@@ -288,7 +279,7 @@ from the root README. They do not read the development `.env` or use a provider 
 
 Use **Re-run failed jobs** to retry a failed deployment with the successful build
 job's artifact. If `main` has advanced since a configuration request, dispatch a
-new run on `main` with Bicep enabled. For an application-only retry, dispatch a
+new **Configure Azure test** run on `main`. For an application-only retry, dispatch a
 fresh run if TEST has advanced past the run or the workflow cannot establish
 release order. An expired artifact also requires a fresh run.
 
