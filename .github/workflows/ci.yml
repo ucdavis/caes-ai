@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      concurrency_scope:
+        description: Optional concurrency group suffix for this caller.
+        type: string
       retain_server_zip:
         description: Keep the smoke-tested App Service ZIP for deployment.
         type: boolean
@@ -21,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ inputs.retain_server_zip && github.run_id || github.ref }}
+  group: ci-${{ github.workflow }}-${{ inputs.retain_server_zip && github.run_id || inputs.concurrency_scope || github.ref }}
   cancel-in-progress: true
 
 jobs:
