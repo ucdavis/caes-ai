@@ -16,6 +16,7 @@ const test = {
   subscription: '105dede4-4731-492e-8c28-5121226319b0',
   group: 'rg-caes-ai-test',
   app: 'web-caes-ai-test-xnwral',
+  publicBaseUrl: 'https://caes-ai-test.ucdavis.edu',
   database: 'pg-caes-ai-test-xnwral',
   plan: 'Default-Web-WestUS/providers/Microsoft.Web/serverfarms/DefaultPlan2',
 };
@@ -23,6 +24,7 @@ const production = {
   subscription: '003283b1-cc5e-417a-b037-01ff3c05537b',
   group: 'rg-caes-ai-prod',
   app: 'web-caes-ai-prod-l43d46',
+  publicBaseUrl: 'https://caes-ai.ucdavis.edu',
   database: config.environments.production.postgresServerName,
   plan: 'Shared/providers/Microsoft.Web/serverfarms/Petunia',
 };
@@ -69,7 +71,8 @@ try {
     const settings = Object.fromEntries(app.properties.siteConfig.appSettings.map(({ name, value }) => [name, value]));
     // Bicep resolves the server name but keeps the secure password as an ARM expression.
     assert.ok(settings.DATABASE_URL.includes(scope.database), 'DATABASE_URL must reference the configured server');
-    assert.equal(settings.CAES_AI_CALLBACK_ISSUER, `https://${scope.app}.azurewebsites.net`);
+    assert.equal(settings.CAES_AI_PUBLIC_BASE_URL, scope.publicBaseUrl);
+    assert.equal(settings.CAES_AI_CALLBACK_ISSUER, scope.publicBaseUrl);
     assert.equal(settings.OTEL_SERVICE_NAME, `caes-ai.${env}`);
     assert.equal(db.sku.name, 'Standard_B1ms');
     assert.equal(db.properties.storage.storageSizeGB, 32);

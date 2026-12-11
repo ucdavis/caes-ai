@@ -74,8 +74,8 @@ resource webApp 'Microsoft.Web/sites@2024-11-01' = if (guardPassed) {
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
         { name: 'CAES_AI_HOST', value: '0.0.0.0' }
         { name: 'CAES_AI_PORT', value: '8080' }
-        { name: 'CAES_AI_PUBLIC_BASE_URL', value: 'https://${webAppName}.azurewebsites.net' }
-        { name: 'CAES_AI_CALLBACK_ISSUER', value: 'https://${webAppName}.azurewebsites.net' }
+        { name: 'CAES_AI_PUBLIC_BASE_URL', value: target.publicBaseUrl }
+        { name: 'CAES_AI_CALLBACK_ISSUER', value: target.publicBaseUrl }
         { name: 'CAES_AI_CALLBACK_SIGNING_KEYS_JSON', value: callbackSigningKeysJson }
         { name: 'OPENAI_API_KEY', value: openAiApiKey }
         { name: 'OPENAI_BASE_URL', value: openAiBaseUrl }
@@ -133,5 +133,5 @@ module firewall 'modules/postgres-firewall.bicep' = if (guardPassed) {
 
 output deploymentGuardPassed bool = guardPassed
 output webAppName string = guardPassed ? webApp!.name : ''
-output appUrl string = guardPassed ? 'https://${webAppName}.azurewebsites.net' : ''
+output appUrl string = guardPassed ? target.publicBaseUrl : ''
 output postgresServerName string = guardPassed ? postgresName : ''

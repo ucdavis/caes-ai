@@ -10,7 +10,8 @@
       "planName": "DefaultPlan2",
       "backupRetentionDays": 7,
       "storageAutoGrow": "Disabled",
-      "postgresServerName": "pg-caes-ai-test-xnwral"
+      "postgresServerName": "pg-caes-ai-test-xnwral",
+      "publicBaseUrl": "https://caes-ai-test.ucdavis.edu"
     },
     "production": {
       "subscription": "003283b1-cc5e-417a-b037-01ff3c05537b",
@@ -20,7 +21,8 @@
       "planName": "Petunia",
       "backupRetentionDays": 35,
       "storageAutoGrow": "Enabled",
-      "postgresServerName": "pg-caes-ai-prod-l43d46"
+      "postgresServerName": "pg-caes-ai-prod-l43d46",
+      "publicBaseUrl": "https://caes-ai.ucdavis.edu"
     }
   }
 }
