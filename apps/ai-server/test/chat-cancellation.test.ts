@@ -300,12 +300,13 @@ describe("chat cancellation over HTTP", () => {
     await completed;
   });
 
-  it("finishes a cancelled run when persistence outlasts the connection", async () => {
+  it.each([false, true])("finishes a disconnected run after delayed start with finish failure=%s", async (fails) => {
     const meter = collectMetrics();
     try {
       const starting = gate();
       const releaseStart = gate();
       const test = await fixture("read");
+      if (fails) test.store.finishRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
       test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
       const { client, completed } = test.start();
       await starting.promise;
@@ -342,10 +343,16 @@ describe("chat cancellation over HTTP", () => {
     await completed;
   });
 
-  it("keeps normal stream and callback completion successful", async () => {
+  it.each([false, true])("keeps stream and callback successful with metadata failure=%s", async (fails) => {
     const test = await fixture("read", { fetchImplementation: async () => new Response(resultBody) });
-    const { completed } = test.start();
-    expect(await completed).toContain('"type":"RUN_FINISHED"');
+    if (fails) {
+      test.store.startRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
+      test.store.finishRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
+    }
+    const response = await test.start().completed;
+    expect(response).toContain('"type":"RUN_FINISHED"');
+    expect(response).not.toMatch(/PRIVATE_METADATA|RUN_ERROR/);
+    expect(test.store.finishRun.mock.calls[0]![0].id).toBe(test.store.startRun.mock.calls[0]![0].id);
     expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "complete" }));
     expect(test.store.recordToolCall).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "complete" }));
     expect(test.store.finishRun.mock.calls[0]![0].errorCode).toBeUndefined();
