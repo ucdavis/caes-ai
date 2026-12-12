@@ -267,7 +267,9 @@ export class SessionStore {
       model,
       defaultReasoningEffort: request.modelPolicy.defaultReasoningEffort,
       maximumReasoningEffort: requestedMaximum,
-      allowedReasoningEfforts,
+      allowedReasoningEfforts: request.modelPolicy.allowPerTurnOverride
+        ? allowedReasoningEfforts
+        : [request.modelPolicy.defaultReasoningEffort],
     };
   }
 

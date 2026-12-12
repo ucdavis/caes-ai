@@ -251,7 +251,7 @@ describe("assistant components", () => {
     });
     const user = userEvent.setup();
     const { container } = render(
-      <AssistantProvider createSession={async () => testSession} client={client}>
+      <AssistantProvider createSession={async () => testSession} client={client} chooseReasoningEffort={() => "medium"}>
         <AssistantLauncher />
         <AssistantInline />
         <AssistantDrawer />
@@ -263,15 +263,15 @@ describe("assistant components", () => {
     expect(screen.getByRole("dialog", { name: "Assistant" })).toBeInTheDocument();
     const message = screen.getAllByRole("textbox", { name: "Message" })[0]!;
     await waitFor(() => expect(message).toBeEnabled());
-    const reasoning = screen.getAllByRole("combobox", { name: "Reasoning" })[0]!;
-    await user.selectOptions(reasoning, "medium");
+    expect(screen.queryByRole("combobox", { name: "Reasoning" })).toBeNull();
+    expect(screen.queryByText("Developer details")).toBeNull();
     await user.type(message, "Test the stream");
     fireEvent.keyDown(message, { key: "Enter" });
 
     await screen.findAllByText("there", { exact: false });
     expect(container.querySelector("img")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(message));
-    expect(reasoning).toHaveValue("default");
+
     expect(requestBodies[0]).toMatchObject({ forwardedProps: { reasoningEffort: "medium" } });
 
     await user.click(screen.getByRole("button", { name: "Close assistant" }));
@@ -541,6 +541,48 @@ describe("assistant components", () => {
 
     expect(await screen.findByText("Done.")).toBeVisible();
     expect(document.querySelector('details[aria-label="Tool github_search_code"]')).not.toBeNull();
+  });
+
+  it("chooses effort on the first send without a mounted panel", async () => {
+    function Shortcut() {
+      const { send } = useAssistant();
+      return <button onClick={() => void send("Compare")}>Compare</button>;
+    }
+    const bodies: unknown[] = [];
+    const createSession = vi.fn(async () => testSession);
+    const client = createAssistantClient({ createSession, fetchImplementation: async (_, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return response("Done.");
+    } });
+    const choose = vi.fn(() => "medium" as const);
+    render(<AssistantProvider client={client} createSession={createSession} chooseReasoningEffort={choose}>
+      <Shortcut />
+    </AssistantProvider>);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Compare" }));
+    await waitFor(() => expect(bodies[0]).toHaveProperty("forwardedProps.reasoningEffort", "medium"));
+    expect(choose).toHaveBeenCalledExactlyOnceWith("Compare", testSession.modelPolicy);
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["low", "medium"] as const)("uses the locked %s default and supports opt-in details", async (level) => {
+    const bodies: unknown[] = [];
+    const createSession = async () => ({ ...testSession, modelPolicy: {
+      ...testSession.modelPolicy, defaultReasoningEffort: level, allowedReasoningEfforts: [level],
+    } });
+    const client = createAssistantClient({ createSession, fetchImplementation: async (_, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return response("Done.");
+    } });
+    render(<AssistantProvider client={client} createSession={createSession} chooseReasoningEffort={() => "medium"}>
+      <AssistantInline showDeveloperDetails />
+    </AssistantProvider>);
+    const input = screen.getByRole("textbox");
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(screen.getByText("Developer details")).toBeVisible();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    await userEvent.setup().type(input, "Why{Enter}");
+    expect(await screen.findByText("Done.")).toBeVisible();
+    expect(bodies[0]).not.toHaveProperty("forwardedProps.reasoningEffort");
   });
 
   it("hides the reasoning control when the effective session does not allow medium", async () => {
