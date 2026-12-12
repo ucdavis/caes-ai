@@ -6,7 +6,6 @@ import type { ToolGatewayClient } from "./gateway.js";
 
 export interface ToolRunState {
   mutationStarted: boolean;
-  runId?: string;
 }
 
 export function createDynamicTools(
@@ -44,7 +43,6 @@ export function createDynamicTools(
         manifest.name,
         context.toolCallId,
         args,
-        runState?.runId,
         context.abortSignal,
       );
     });

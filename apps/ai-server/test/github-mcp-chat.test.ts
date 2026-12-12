@@ -97,6 +97,34 @@ describe("GitHub tools in a chat run", () => {
     return { app, local, logs, store, created, session, chatRequest, chat: () => app.inject(chatRequest) };
   }
 
+  it.each(["list_items", "github_search_code"])("records rejected %s arguments once without dispatch", async (toolName) => {
+    const model = toolCallingProvider(toolName, { unexpected: "PRIVATE_ARGUMENT" });
+    const callback = vi.fn<typeof fetch>();
+    const { local, chat, store, logs } = await setup(model, {
+      request: { mcpServers: ["github"], tools: [{ ...sessionRequest.tools[0],
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+      }] },
+      overrides: { fetchImplementation: callback },
+    });
+    expect((await chat()).statusCode).toBe(200);
+    expect(local.calls).toHaveLength(0);
+    expect(callback).not.toHaveBeenCalled();
+    expect(store.recordToolCall).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      toolName, runId: "run-1", outcome: "error", errorCode: "invalid_tool_arguments",
+    }));
+    expect(JSON.stringify(store.recordToolCall.mock.calls) + logs.join("")).not.toContain("PRIVATE_ARGUMENT");
+  });
+
+  it("keeps the tool result if recording fails", async () => {
+    const model = toolCallingProvider("github_search_code", { query: "example" });
+    const { chat, store, logs } = await setup(model);
+    store.recordToolCall.mockRejectedValueOnce(new Error("PRIVATE_STORAGE_ERROR"));
+    expect((await chat()).statusCode).toBe(200);
+    expect(String(model.toolResults[0])).toContain("v_TransactionInclusion.sql");
+    expect(logs.join("")).toContain("tool_metadata_failed");
+    expect(logs.join("")).not.toContain("PRIVATE_STORAGE_ERROR");
+  });
+
   it("leaves sessions that did not opt in alone", async () => {
     const model = toolCallingProvider("list_items", {});
     const { local, chat } = await setup(model, {

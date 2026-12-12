@@ -29,12 +29,13 @@ import type { ApplicationRegistry } from "../applications/registry.js";
 import type { ServerConfig } from "../config.js";
 import type { CallbackTokenIssuer } from "../security/callback-tokens.js";
 import { connectGitHubTools, githubMcpUrl, type GitHubToolConnection } from "../mcp/github.js";
-import type { OperationalStore, ToolCallCompleted } from "../persistence/operational-store.js";
+import type { OperationalStore } from "../persistence/operational-store.js";
 import { SessionPolicyError, type SessionRecord, type SessionStore } from "../sessions.js";
 import {
   createDynamicTools,
   type ToolRunState,
 } from "../tools/dynamic-tools.js";
+import type { ToolAttempt } from "../tools/attempt.js";
 import { ToolGatewayClient } from "../tools/gateway.js";
 import {
   normalizeTokenUsage,
@@ -279,29 +280,6 @@ export function registerChatRoute(
     "caes_ai.chat.active_streams",
     { description: "Open chat response streams by registered application.", unit: "{stream}" },
   );
-  const recordToolCall = async (
-    log: FastifyBaseLogger,
-    details: Omit<ToolCallCompleted, "id" | "outcome" | "errorCode"> & { ok: boolean; errorCode?: string },
-  ) => {
-    try {
-      await operationalStore.recordToolCall({
-        id: randomUUID(),
-        applicationId: details.applicationId,
-        sessionId: details.sessionId,
-        runId: details.runId,
-        toolCallId: details.toolCallId,
-        toolName: details.toolName,
-        risk: details.risk,
-        outcome: details.ok ? "complete" : details.errorCode === "tool_cancelled" ? "cancelled" : "error",
-        ...(details.errorCode ? { errorCode: details.errorCode } : {}),
-        durationMs: details.durationMs,
-        startedAt: details.startedAt,
-        completedAt: details.completedAt,
-      });
-    } catch (error) {
-      log.warn({ errorCode: "tool_metadata_failed", ...databaseFailure("toolCalls.record", error) }, "Tool-call metadata could not be persisted");
-    }
-  };
   app.post<{ Params: { sessionId: string } }>(
     "/v1/sessions/:sessionId/chat",
     async (request, reply) => {
@@ -425,17 +403,26 @@ export function registerChatRoute(
       }
       const runState: ToolRunState = {
         mutationStarted: false,
-        runId: params.runId,
       };
       const runDetails = {
         applicationId: session.application.id,
         sessionId: session.id,
         runId: params.runId,
       };
-      const gateway = new ToolGatewayClient(config, callbackTokens, fetchImplementation, async (details) => {
-        request.log.info(details, "Application tool call completed");
-        await recordToolCall(request.log, details);
-      });
+      const recordToolCall = async ({ ok, ...details }: ToolAttempt) => {
+        request.log.info({ ...runDetails, ...details, ok }, "Tool call completed");
+        try {
+          await operationalStore.recordToolCall({
+            id: randomUUID(),
+            ...runDetails,
+            ...details,
+            outcome: ok ? "complete" : details.errorCode === "tool_cancelled" ? "cancelled" : "error",
+          });
+        } catch (error) {
+          request.log.warn({ errorCode: "tool_metadata_failed", ...databaseFailure("toolCalls.record", error) }, "Tool-call metadata could not be persisted");
+        }
+      };
+      const gateway = new ToolGatewayClient(config, callbackTokens, fetchImplementation, recordToolCall);
       const connectGitHub = async () => {
         if (!session.mcpServers.includes("github")) return undefined;
         if (!config.githubMcpToken) {
@@ -448,10 +435,7 @@ export function registerChatRoute(
           toolTimeoutMs: config.toolTimeoutMs,
           maximumToolResponseBytes: config.maximumToolResponseBytes,
           signal: abortController.signal,
-          onToolCall: async (details) => {
-            request.log.info({ ...runDetails, ...details }, "GitHub tool call completed");
-            await recordToolCall(request.log, { ...runDetails, ...details });
-          },
+          onToolCall: recordToolCall,
           onWarning: (errorCode, details) =>
             request.log.warn({ ...runDetails, ...details, errorCode }, "GitHub tools are unavailable"),
         });
