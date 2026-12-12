@@ -15,9 +15,9 @@ import type {
 import { compileToolSchema } from "@ucdavis/caes-ai-protocol";
 import type { FastifyBaseLogger } from "fastify";
 
-import type { RegisteredApplication } from "./applications/registry.js";
+import type { ApplicationRegistry, RegisteredApplication } from "./applications/registry.js";
 import { defaultMaximumCachedTools, type ServerConfig } from "./config.js";
-import { databaseOperation } from "./database/diagnostics.js";
+import { databaseFailure, databaseOperation } from "./database/diagnostics.js";
 import { githubToolNames } from "./mcp/github.js";
 import type { ModelProvider } from "./providers/model-provider.js";
 import {
@@ -186,7 +186,24 @@ export class SessionStore {
     return timingSafeEqual(candidate, stored.tokenHash) ? stored : undefined;
   }
 
-  prepareForChat(stored: StoredSession, log: FastifyBaseLogger): SessionRecord {
+  async authorizeChat(
+    sessionId: string,
+    accessToken: string | undefined,
+    origin: string | undefined,
+    registry: Pick<ApplicationRegistry, "isApplicationEnabled">,
+    log: FastifyBaseLogger,
+  ): Promise<SessionRecord | "invalid_session_token" | "origin_not_allowed" | "application_registry_unavailable"> {
+    const stored = accessToken ? await this.authenticate(sessionId, accessToken) : undefined;
+    if (!stored) return "invalid_session_token";
+    if (origin && !stored.application.allowedOrigins.includes(origin)) return "origin_not_allowed";
+    try {
+      if (!await registry.isApplicationEnabled(stored.application.id)) return "invalid_session_token";
+    } catch (error) {
+      log.warn(databaseFailure("applications.isApplicationEnabled", error), "Application registry lookup failed during chat");
+      return "application_registry_unavailable";
+    }
+
+    // Even a cache hit changes eviction order. Only authorized requests may touch it.
     return {
       ...stored,
       application: deepFreeze(structuredClone(stored.application)),
