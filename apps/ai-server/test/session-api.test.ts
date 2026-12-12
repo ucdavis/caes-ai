@@ -620,6 +620,28 @@ describe("session API", () => {
     expect(response.body).not.toContain("callback-secret");
   });
 
+  it.each(["low", "medium"])("advertises only the locked %s default and rejects explicit overrides", async (level) => {
+    const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider });
+    apps.push(app);
+    const created = await app.inject({
+      method: "POST", url: "/v1/sessions", headers: { authorization: `ApiKey ${applicationKey}` },
+      payload: { ...sessionRequest, modelPolicy: {
+        ...sessionRequest.modelPolicy, defaultReasoningEffort: level, allowPerTurnOverride: false,
+      } },
+    });
+    const session = created.json<protocol.SessionCreationResponse>();
+    expect(session.modelPolicy.allowedReasoningEfforts).toEqual([level]);
+    const rejected = await app.inject({
+      method: "POST", url: new URL(session.chatUrl).pathname,
+      headers: { authorization: `Bearer ${session.accessToken}`, "x-caes-ai-protocol-version": "1" },
+      payload: { protocolVersion: 1, threadId: "thread", runId: "run",
+        messages: [{ id: "first", role: "user", content: "Hello" }],
+        tools: [], context: [], forwardedProps: { reasoningEffort: "medium" } },
+    });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().error.code).toBe("reasoning_effort_not_allowed");
+  });
+
   it("rejects an incorrect application key", async () => {
     const app = buildApp({ config, applicationRegistry, modelProvider: scriptedModelProvider });
     apps.push(app);

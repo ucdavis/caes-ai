@@ -308,8 +308,6 @@ export function AssistantComposer({
   const inputId = useId();
   const unavailable = !assistant.session || assistant.sessionLoading || Boolean(assistant.sessionError);
   const composerDisabled = unavailable || assistant.isLoading;
-  const canThinkHarder =
-    assistant.session?.modelPolicy.allowedReasoningEfforts.includes("medium") ?? false;
   return (
     <form
       {...props}
@@ -335,20 +333,6 @@ export function AssistantComposer({
         rows={2}
       />
       <div className="caes-ai-assistant__composer-actions" data-caes-ai-slot="composer-actions">
-        {canThinkHarder && (
-          <label data-caes-ai-slot="reasoning-control">
-            Reasoning
-            <select
-              data-caes-ai-slot="reasoning-select"
-              value={assistant.nextEffort}
-              onChange={(event) => assistant.setNextEffort(event.target.value as "default" | "medium")}
-              disabled={assistant.isLoading}
-            >
-              <option value="default">Default</option>
-              <option value="medium">Think harder</option>
-            </select>
-          </label>
-        )}
         {assistant.isLoading ? (
           <button data-caes-ai-slot="stop" type="button" onClick={assistant.stop}>Stop</button>
         ) : (
@@ -374,7 +358,7 @@ export function AssistantPanel({
   messagesProps,
   approvalProps,
   composerProps,
-  showDeveloperDetails = true,
+  showDeveloperDetails = false,
   ...props
 }: AssistantPanelProps = {}) {
   const assistant = useAssistant();
@@ -408,7 +392,6 @@ export function AssistantPanel({
           <dl>
             <dt>Model</dt><dd>{assistant.session?.modelPolicy.model ?? "Connecting"}</dd>
             <dt>Default effort</dt><dd>{assistant.session?.modelPolicy.defaultReasoningEffort ?? "—"}</dd>
-            <dt>Next message</dt><dd>{assistant.nextEffort === "medium" ? "medium" : "session default"}</dd>
           </dl>
         </details>
       )}

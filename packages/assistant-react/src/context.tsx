@@ -66,7 +66,9 @@ interface AssistantContextValue {
   sessionLoading: boolean;
   sessionError: Error | undefined;
   ensureSession: () => Promise<AssistantSession>;
+  /** @deprecated Use AssistantProvider.chooseReasoningEffort. */
   nextEffort: "default" | "medium";
+  /** @deprecated Use AssistantProvider.chooseReasoningEffort. */
   setNextEffort: (effort: "default" | "medium") => void;
   draft: string;
   setDraft: (draft: string) => void;
@@ -151,6 +153,7 @@ export function AssistantProvider({
   children,
   createSession,
   eager = false,
+  chooseReasoningEffort,
   clientTools = emptyClientTools,
   renderers = emptyRenderers,
   uiBridge = emptyUiBridge,
@@ -197,10 +200,14 @@ export function AssistantProvider({
     () => buildTools(session, clientTools),
     [session, clientTools],
   );
+  // A browser tool can resume the same turn in a separate HTTP request.
+  const turnEffort = useRef<AssistantSession["modelPolicy"]["defaultReasoningEffort"] | undefined>(undefined);
   const connection = useMemo<ConnectConnectionAdapter>(() => ({
     async *connect(messages, data, abortSignal, runContext) {
       for await (const event of assistantClient.connection.connect(
-        messages, data, abortSignal, runContext ? { ...runContext } : undefined,
+        messages,
+        turnEffort.current ? { ...data, reasoningEffort: turnEffort.current } : data,
+        abortSignal, runContext ? { ...runContext } : undefined,
       )) {
         // Keep the validated wire event public, but omit its transport version
         // from TanStack's replayable message and tool-call metadata.
@@ -243,14 +250,18 @@ export function AssistantProvider({
       if (chat.isLoading) return;
       const content = message.trim();
       if (!content) return;
-      const effort = nextEffort;
+      const policy = chooseReasoningEffort || nextEffort === "medium"
+        ? (await assistantClient.ensureSession()).modelPolicy
+        : undefined;
+      const choice = chooseReasoningEffort && policy
+        ? chooseReasoningEffort(content, policy)
+        : nextEffort === "medium" ? "medium" : undefined;
+      turnEffort.current = choice && choice !== policy?.defaultReasoningEffort &&
+        policy?.allowedReasoningEfforts.includes(choice) ? choice : undefined;
       setNextEffort("default");
-      await chat.sendMessage(
-        content,
-        effort === "medium" ? { body: { reasoningEffort: "medium" } } : undefined,
-      );
+      await chat.sendMessage(content);
     },
-    [chat, nextEffort],
+    [assistantClient, chat, chooseReasoningEffort, nextEffort],
   );
 
   const approvals = useMemo<ApprovalView[]>(
@@ -305,6 +316,8 @@ export function AssistantProvider({
       send,
       stop: chat.stop,
       reset: () => {
+        turnEffort.current = undefined;
+        setNextEffort("default");
         processedEffects.current.clear();
         setDraft("");
         chat.clear();

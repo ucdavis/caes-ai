@@ -102,7 +102,7 @@ describe("createAssistantClient", () => {
     const received = [];
     for await (const event of client.connection.connect(
       [],
-      {},
+      { reasoningEffort: "medium" },
       new AbortController().signal,
       { threadId: "thread-1", runId: "run-1" },
     )) {
@@ -115,6 +115,7 @@ describe("createAssistantClient", () => {
       `Bearer token-second-${"x".repeat(32)}`,
     ]);
     expect(protocolVersions).toEqual(["1", "1"]);
+    for (const body of bodies) expect(body).toMatchObject({ forwardedProps: { reasoningEffort: "medium" } });
     expect(bodies[1]).toMatchObject({
       protocolVersion: currentProtocolVersion,
       threadId: "thread-1",

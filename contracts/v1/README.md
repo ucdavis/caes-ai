@@ -35,6 +35,11 @@ and `deep` select those central profiles; any other string requests that exact
 model. The resolved concrete model remains subject to central and application
 allowlists.
 
+The session response lists the effective reasoning choices in `allowedReasoningEfforts`.
+With overrides disabled, only the default is listed. Omit the effort for the
+default. Any explicit effort is rejected if overrides are disabled, including
+a request for the default itself. The server enforces the policy on every request.
+
 The optional `mcpServers` array names central MCP servers for the session. Its
 only allowed value is `github`. It carries names only, never a URL or credential.
 A receiver with no configured token for a requested server rejects the request
