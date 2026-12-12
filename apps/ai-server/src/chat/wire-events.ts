@@ -3,7 +3,6 @@ import {
   chatStreamEventTypes,
   currentProtocolVersion,
   parseChatRuntimeEvent,
-  type ChatStreamEvent,
 } from "@ucdavis/caes-ai-protocol";
 
 // Diagnostic paths must never copy arbitrary provider keys or field values.
@@ -42,7 +41,18 @@ export class ChatStreamProtocolError extends Error {
 }
 
 /** Translate provider output only after TanStack has consumed the original event. */
-export function toChatWireEvent(chunk: StreamChunk): ChatStreamEvent {
+export function toChatWireEvent(chunk: StreamChunk): StreamChunk | undefined {
+  if (chunk.type === EventType.REASONING_ENCRYPTED_VALUE) return undefined;
+  if (chunk.type === EventType.RUN_ERROR) return publicRunError();
+  return validateWireEvent(chunk);
+}
+
+export function publicRunError(): StreamChunk {
+  const error = { code: "provider_error", message: "I couldn't finish that response. Please try again." };
+  return validateWireEvent({ type: EventType.RUN_ERROR, ...error, error });
+}
+
+function validateWireEvent(chunk: StreamChunk): StreamChunk {
   const wire: Record<string, unknown> = { ...chunk };
   const metadata = { ...record(chunk.metadata) };
   const eventType = chatStreamEventTypes.includes(chunk.type) ? chunk.type : "unknown";
@@ -82,7 +92,7 @@ export function toChatWireEvent(chunk: StreamChunk): ChatStreamEvent {
 
   wire.metadata = { ...metadata, caesAi: { protocolVersion: currentProtocolVersion } };
   try {
-    return parseChatRuntimeEvent(wire);
+    return parseChatRuntimeEvent(wire) as StreamChunk;
   } catch (error) {
     throw new ChatStreamProtocolError(eventType, diagnosticPaths(error));
   }

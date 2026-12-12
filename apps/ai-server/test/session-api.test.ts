@@ -235,9 +235,10 @@ describe("session API", () => {
       expect(response.statusCode).toBe(200);
       const events = response.body.split("\n").filter(line => line.startsWith("data: "))
         .map(line => chatStreamEventSchema.parse(JSON.parse(line.slice(6))));
-      expect(events).toEqual(expect.arrayContaining([expect.objectContaining({
+      expect(events.filter(event => event.type === "RUN_ERROR")).toHaveLength(1);
+      expect(events.at(-1)).toMatchObject({
         type: "RUN_ERROR", code: "provider_error", message: "I couldn't finish that response. Please try again.",
-      })]));
+      });
       expect(callback).not.toHaveBeenCalled();
       const errorCode = failure === "provider failure" ? "provider_error" : "stream_protocol_error";
       expect(finishRun).toHaveBeenCalledWith(expect.objectContaining({ outcome: "error", errorCode }));
