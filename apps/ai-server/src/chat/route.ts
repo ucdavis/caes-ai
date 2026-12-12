@@ -284,38 +284,23 @@ export function registerChatRoute(
     "/v1/sessions/:sessionId/chat",
     async (request, reply) => {
       reply.header(caesAiProtocolVersionHeader, String(currentProtocolVersion));
-      const token = parseSessionToken(request.headers.authorization);
-      const stored = token
-        ? await sessions.authenticate(request.params.sessionId, token)
-        : undefined;
-      if (!stored) {
-        return reply
-          .status(401)
-          .send(publicError("invalid_session_token", "The assistant session is invalid or expired."));
+      const session = await sessions.authorizeChat(
+        request.params.sessionId,
+        parseSessionToken(request.headers.authorization),
+        request.headers.origin,
+        applicationRegistry,
+        request.log,
+      );
+      if (session === "invalid_session_token") {
+        return reply.status(401).send(publicError(session, "The assistant session is invalid or expired."));
       }
-      const origin = request.headers.origin;
-      if (origin && !stored.application.allowedOrigins.includes(origin)) {
-        return reply.status(403).send(publicError(
-          "origin_not_allowed",
-          "This browser origin is not allowed for the assistant session.",
-        ));
+      if (session === "origin_not_allowed") {
+        return reply.status(403).send(publicError(session, "This browser origin is not allowed for the assistant session."));
       }
-      try {
-        if (!await applicationRegistry.isApplicationEnabled(stored.application.id)) {
-          return reply
-            .status(401)
-            .send(publicError("invalid_session_token", "The assistant session is invalid or expired."));
-        }
-      } catch (error) {
-        request.log.warn(databaseFailure("applications.isApplicationEnabled", error), "Application registry lookup failed during chat");
-        return reply.status(503).send(publicError(
-          "application_registry_unavailable",
-          "The assistant is temporarily unavailable.",
-          true,
-        ));
+      if (session === "application_registry_unavailable") {
+        return reply.status(503).send(publicError(session, "The assistant is temporarily unavailable.", true));
       }
 
-      const session = sessions.prepareForChat(stored, request.log);
       const requestVersion = request.headers[caesAiProtocolVersionHeader];
       const bodyVersion = (request.body as { protocolVersion?: unknown } | null)
         ?.protocolVersion;
