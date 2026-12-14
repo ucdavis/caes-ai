@@ -133,3 +133,31 @@ before host execution and before submission. Validation uses Ajv compilation in 
 browser; hosts using a CSP that disallows dynamic code generation must account for
 this when enabling client tools. Registering an implementation alone does not add
 it to the session's accepted tool manifest.
+
+## Reasoning effort
+
+The backend sets the session default, ceiling and override permission. An
+application can choose effort automatically when the user sends a message.
+
+```tsx
+<AssistantProvider
+  createSession={api.createAssistantSession}
+  chooseReasoningEffort={(message, policy) =>
+    (onComparisonPage || message.startsWith("Compare ")) &&
+    policy.allowedReasoningEfforts.includes("medium") ? "medium" : undefined
+  }
+>
+  <AssistantDrawer />
+</AssistantProvider>
+```
+
+The function runs once per message. Its choice applies through tool follow-ups.
+An absent choice, the default itself or a preference outside the session's list
+sends no override. CAES AI checks every explicit request, including retries
+after renewal. Update the server before enabling the function. Older servers
+can advertise unavailable choices. Migrate the legacy `setNextEffort` hook to
+the function, which takes precedence.
+
+The composer has no reasoning selector. To show developer details, set
+`showDeveloperDetails` on the inline panel or pass
+`panelProps={{ showDeveloperDetails: true }}` to the drawer.

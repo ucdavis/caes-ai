@@ -186,7 +186,7 @@ The Todo `list_todos` tool demonstrates per-call presentation. It accepts server
 
 The session requests a model selector. Null or `default` uses the central default profile; `fast` and `deep` use those central profiles; any other string requests that exact model. The resulting concrete model must pass both central and application allowlists. Reasoning is selected per turn or from the session default, then constrained by model support and the central, application, and session ceilings. The browser cannot select a model, and the model cannot raise its own effort.
 
-CAES AI always uses OpenAI's Responses API. The shared UI hides its one-turn “Think harder” control when `medium` is not in the session's allowed efforts; the Todo demo currently requests and permits only `none`.
+The application can [choose reasoning effort for each turn](packages/assistant-react/README.md#reasoning-effort). The shared composer has no reasoning selector. The Todo demo requests and permits only `none`.
 
 ## Provider reliability and telemetry
 

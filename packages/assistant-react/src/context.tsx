@@ -66,7 +66,9 @@ interface AssistantContextValue {
   sessionLoading: boolean;
   sessionError: Error | undefined;
   ensureSession: () => Promise<AssistantSession>;
+  /** @deprecated Use AssistantProvider.chooseReasoningEffort. */
   nextEffort: "default" | "medium";
+  /** @deprecated Use AssistantProvider.chooseReasoningEffort. */
   setNextEffort: (effort: "default" | "medium") => void;
   draft: string;
   setDraft: (draft: string) => void;
@@ -151,6 +153,7 @@ export function AssistantProvider({
   children,
   createSession,
   eager = false,
+  chooseReasoningEffort,
   clientTools = emptyClientTools,
   renderers = emptyRenderers,
   uiBridge = emptyUiBridge,
@@ -197,10 +200,14 @@ export function AssistantProvider({
     () => buildTools(session, clientTools),
     [session, clientTools],
   );
+  // A browser tool can resume the same turn in a separate HTTP request.
+  const turnEffort = useRef<AssistantSession["modelPolicy"]["defaultReasoningEffort"] | undefined>(undefined);
   const connection = useMemo<ConnectConnectionAdapter>(() => ({
     async *connect(messages, data, abortSignal, runContext) {
       for await (const event of assistantClient.connection.connect(
-        messages, data, abortSignal, runContext ? { ...runContext } : undefined,
+        messages,
+        turnEffort.current ? { ...data, reasoningEffort: turnEffort.current } : data,
+        abortSignal, runContext ? { ...runContext } : undefined,
       )) {
         // Keep the validated wire event public, but omit its transport version
         // from TanStack's replayable message and tool-call metadata.
@@ -238,19 +245,32 @@ export function AssistantProvider({
     setOpen(true);
   }, []);
 
+  // Claim the send before session setup, while the chat runtime still reports idle.
+  const activeSend = useRef<symbol | undefined>(undefined);
   const send = useCallback(
     async (message: string) => {
-      if (chat.isLoading) return;
       const content = message.trim();
-      if (!content) return;
-      const effort = nextEffort;
-      setNextEffort("default");
-      await chat.sendMessage(
-        content,
-        effort === "medium" ? { body: { reasoningEffort: "medium" } } : undefined,
-      );
+      if (!content || chat.isLoading || activeSend.current) return;
+      const sendId = Symbol();
+      activeSend.current = sendId;
+      try {
+        const policy = chooseReasoningEffort || nextEffort === "medium"
+          ? (await ensureSession()).modelPolicy
+          : undefined;
+        // Stop or reset may have cleared this send or allowed a new one to take its place.
+        if (activeSend.current !== sendId) return;
+        const choice = chooseReasoningEffort && policy
+          ? chooseReasoningEffort(content, policy)
+          : nextEffort === "medium" ? "medium" : undefined;
+        turnEffort.current = choice && choice !== policy?.defaultReasoningEffort &&
+          policy?.allowedReasoningEfforts.includes(choice) ? choice : undefined;
+        setNextEffort("default");
+        await chat.sendMessage(content);
+      } finally {
+        if (activeSend.current === sendId) activeSend.current = undefined;
+      }
     },
-    [chat, nextEffort],
+    [chat, chooseReasoningEffort, ensureSession, nextEffort],
   );
 
   const approvals = useMemo<ApprovalView[]>(
@@ -303,8 +323,14 @@ export function AssistantProvider({
       draft,
       setDraft,
       send,
-      stop: chat.stop,
+      stop: () => {
+        activeSend.current = undefined;
+        chat.stop();
+      },
       reset: () => {
+        activeSend.current = undefined;
+        turnEffort.current = undefined;
+        setNextEffort("default");
         processedEffects.current.clear();
         setDraft("");
         chat.clear();
@@ -340,7 +366,8 @@ export function useComposerSubmit() {
     if (assistant.isLoading) return;
     const message = assistant.draft;
     assistant.setDraft("");
-    void assistant.send(message);
+    // Session and chat errors are displayed by the panel.
+    void assistant.send(message).catch(() => undefined);
   };
   return {
     assistant,

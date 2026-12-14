@@ -78,6 +78,11 @@ export interface AssistantProviderProps {
   children: ReactNode;
   createSession: () => Promise<AssistantSession>;
   eager?: boolean;
+  /** Called once per new message. Return undefined for the session default. */
+  chooseReasoningEffort?: (
+    message: string,
+    policy: Readonly<AssistantSession["modelPolicy"]>,
+  ) => AssistantSession["modelPolicy"]["defaultReasoningEffort"] | undefined;
   clientTools?: readonly AssistantClientTool[];
   renderers?: AssistantRendererRegistry;
   uiBridge?: AssistantUiBridge;

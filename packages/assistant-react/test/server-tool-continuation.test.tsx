@@ -31,7 +31,7 @@ body { margin: 32px auto; max-width: 820px; padding: 0 24px; background: #f4f5f7
 const config: ServerConfig = {
   host: "127.0.0.1", port: 0, publicBaseUrl: "https://central.test", sessionTtlMs: 1800000,
   sessionSweepIntervalMs: 60000,
-  defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "none",
+  defaultModel: "test-model", allowedModels: ["test-model"], maximumReasoningEffort: "medium",
   openAiApiKey: "synthetic-unused", toolTimeoutMs: 5000, maximumToolResponseBytes: 262144,
   callbackIssuer: "https://central.test", callbackTokenTtlMs: 60000, providerRetryAttempts: 1,
   providerRetryBaseDelayMs: 0, databaseUrl: "postgresql://unused.test/test", allowInsecureCallbacks: false,
@@ -89,7 +89,7 @@ describe("server tool continuations through the React client and HTTP API", () =
     const app = buildApp({ config, modelProvider: { ...scriptedModelProvider, createAdapter: () => adapter }, fetchImplementation: callback,
       applicationRegistry: new StaticApplicationRegistry([{
         id: "example", apiKey: "synthetic-application-key", allowedOrigins: ["https://host.test"],
-        toolCallbackUrl: "https://host.test/callback", allowedModels: ["test-model"], maximumReasoningEffort: "none",
+        toolCallbackUrl: "https://host.test/callback", allowedModels: ["test-model"], maximumReasoningEffort: "medium",
       }]),
     });
     const createSession = async () => (await app.inject({ method: "POST", url: "/v1/sessions",
@@ -99,9 +99,10 @@ describe("server tool continuations through the React client and HTTP API", () =
         tools: [{ name: "work", description: "Perform the test operation.", execution: "server", risk: mode === "read" ? "read" : "write",
           needsApproval: mode !== "read", inputSchema: { type: "object", properties: {}, additionalProperties: false },
           dataSchema: { type: "object", properties: { count: { type: "integer" } }, required: ["count"], additionalProperties: false } }],
-        modelPolicy: { requestedModel: null, defaultReasoningEffort: "none", maximumReasoningEffort: "none", allowPerTurnOverride: false },
+        modelPolicy: { requestedModel: null, defaultReasoningEffort: "low", maximumReasoningEffort: "medium", allowPerTurnOverride: true },
       },
     })).json();
+    const choose = vi.fn((message: string) => message.startsWith("What") ? undefined : "medium" as const);
     const client = createAssistantClient({ createSession, fetchImplementation: async (input, init) => {
       requests.push(chatRequestEnvelopeSchema.parse(JSON.parse(String(init?.body))));
       const response = await app.inject({ method: "POST", url: new URL(String(input)).pathname,
@@ -121,7 +122,7 @@ describe("server tool continuations through the React client and HTTP API", () =
       return new Response(response.body, { status: response.statusCode, headers: { "content-type": String(response.headers["content-type"]), "x-caes-ai-protocol-version": "1" } });
     } });
     function Control() { assistant = useAssistant(); return null; }
-    const rendered = render(<AssistantProvider eager client={client} createSession={createSession}><Control /><AssistantInline /></AssistantProvider>);
+    const rendered = render(<AssistantProvider eager chooseReasoningEffort={choose} client={client} createSession={createSession}><Control /><AssistantInline /></AssistantProvider>);
     const user = userEvent.setup();
     const send = async (message: string) => {
       await waitFor(() => {
@@ -170,6 +171,9 @@ describe("server tool continuations through the React client and HTTP API", () =
         ]) }),
         expect.objectContaining({ role: "tool", toolCallId: "call-work" }),
       ]));
+      expect(choose).toHaveBeenCalledTimes(2);
+      expect(requests.map(request => request.forwardedProps?.reasoningEffort))
+        .toEqual(mode === "read" ? ["medium", undefined] : ["medium", "medium", undefined]);
       expect(screen.getByText("History received.")).toBeVisible();
       expect(JSON.stringify(requests)).not.toContain('"caesAi"');
       expect(JSON.stringify(assistant.messages)).not.toContain('"caesAi"');
