@@ -1,5 +1,11 @@
 # @ucdavis/caes-ai-protocol
 
+## 0.2.0-beta.3
+
+### Patch Changes
+
+- Clear per-call validation state after checking tool data and reject asynchronous tool schemas. The v1 wire format is unchanged.
+
 ## 0.2.0-beta.2
 
 ### Minor Changes

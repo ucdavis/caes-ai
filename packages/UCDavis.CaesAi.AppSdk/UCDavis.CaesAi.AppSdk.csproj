@@ -7,7 +7,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>UCDavis.CaesAi.AppSdk</PackageId>
     <VersionPrefix>0.2.0</VersionPrefix>
-    <VersionSuffix>beta.2</VersionSuffix>
+    <VersionSuffix>beta.3</VersionSuffix>
     <Description>Application-side contracts and ASP.NET Core integration for CAES AI.</Description>
     <PackageTags>caes-ai;ai;assistant;aspnetcore</PackageTags>
     <RepositoryUrl>https://github.com/ucdavis/caes-ai</RepositoryUrl>
@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <PackageReference Include="JsonSchema.Net" Version="9.4.0" />
+    <!-- IdentityModel.Tokens still permits 10.0.2. Keep consumers above GHSA-jhxf-6qff-p2jg. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.22.0" />
   </ItemGroup>
 

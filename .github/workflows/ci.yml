@@ -102,6 +102,7 @@ jobs:
           node scripts/azure/smoke-package.mjs
       - name: Verify package creation without publishing
         run: |
+          node scripts/beta.mjs check
           npm run pack:protocol
           npm run pack:assistant
           npm run pack:dotnet
