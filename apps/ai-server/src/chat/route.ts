@@ -22,7 +22,7 @@ import {
   type ChatRequestEnvelope,
 } from "@ucdavis/caes-ai-protocol";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
-import { ChatStreamProtocolError, toChatWireEvent } from "./wire-events.js";
+import { ChatStreamProtocolError, publicRunError, toChatWireEvent } from "./wire-events.js";
 
 import { databaseFailure } from "../database/diagnostics.js";
 import type { ApplicationRegistry } from "../applications/registry.js";
@@ -58,31 +58,6 @@ function publicError(
 
 function parseSessionToken(value: string | undefined): string | undefined {
   return /^Bearer\s+(.+)$/i.exec(value || "")?.[1];
-}
-
-async function* versionChatStream(
-  stream: AsyncIterable<StreamChunk>,
-): AsyncIterable<StreamChunk> {
-  for await (const chunk of stream) {
-    const metadata = chunk.metadata !== null && typeof chunk.metadata === "object"
-      ? chunk.metadata
-      : {};
-    yield {
-      ...chunk,
-      metadata: {
-        ...metadata,
-        caesAi: { protocolVersion: currentProtocolVersion },
-      },
-    };
-  }
-}
-
-async function* validateChatStream(stream: AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
-  for await (const chunk of stream) {
-    // Encrypted reasoning is replayed server-side within a run and never reaches the browser.
-    if (chunk.type === EventType.REASONING_ENCRYPTED_VALUE) continue;
-    yield toChatWireEvent(chunk) as StreamChunk;
-  }
 }
 
 function validClientToolResults(session: SessionRecord, request: ChatRequestEnvelope): boolean {
@@ -153,8 +128,10 @@ async function* observe(
   let outcome = "complete";
   let errorCode: string | undefined;
   try {
-    for await (const chunk of stream) {
+    for await (const raw of stream) {
       if (details.signal.aborted) return;
+      const chunk = toChatWireEvent(raw);
+      if (!chunk) continue;
       if (chunk.type === EventType.RUN_ERROR) {
         outcome = "error";
         errorCode = "provider_error";
@@ -170,16 +147,8 @@ async function* observe(
           },
           "Chat provider run failed",
         );
-        yield {
-          type: EventType.RUN_ERROR,
-          code: "provider_error",
-          message: "I couldn't finish that response. Please try again.",
-          error: {
-            code: "provider_error",
-            message: "I couldn't finish that response. Please try again.",
-          },
-        };
-        continue;
+        yield chunk;
+        return;
       }
       if (chunk.type === EventType.RUN_FINISHED) {
         usage = normalizeTokenUsage(chunk.usage);
@@ -207,15 +176,7 @@ async function* observe(
       },
       error instanceof ChatStreamProtocolError ? "Chat stream contract failed" : "Chat provider stream failed",
     );
-    yield {
-      type: EventType.RUN_ERROR,
-      code: "provider_error",
-      message: "I couldn't finish that response. Please try again.",
-      error: {
-        code: "provider_error",
-        message: "I couldn't finish that response. Please try again.",
-      },
-    };
+    yield publicRunError();
   } finally {
     if (details.signal.aborted) {
       outcome = "cancelled";
@@ -465,22 +426,20 @@ export function registerChatRoute(
         },
       ));
       const response = toServerSentEventsResponse(
-        versionChatStream(
-          observe(validateChatStream(stream), {
-            log: request.log,
-            applicationId: session.application.id,
-            sessionId: session.id,
-            runId: params.runId,
-            provider: modelProvider.name,
-            transport: modelProvider.transport,
-            model: session.modelPolicy.model,
-            reasoningEffort: effort,
-            startedAt,
-            operationalRunId,
-            operationalStore,
-            signal: abortController.signal,
-          }),
-        ),
+        observe(stream, {
+          log: request.log,
+          applicationId: session.application.id,
+          sessionId: session.id,
+          runId: params.runId,
+          provider: modelProvider.name,
+          transport: modelProvider.transport,
+          model: session.modelPolicy.model,
+          reasoningEffort: effort,
+          startedAt,
+          operationalRunId,
+          operationalStore,
+          signal: abortController.signal,
+        }),
         {
           abortController,
           headers: {
