@@ -92,7 +92,7 @@ describe("application tool gateway", () => {
     const issue = vi.fn<CallbackTokenIssuer["issue"]>();
     const fetchMock = vi.fn<typeof fetch>();
     const gateway = new ToolGatewayClient(config, { ...callbackTokens, issue }, fetchMock);
-    await expect(gateway.execute(await session(), "read_items", "call-cancelled", { limit: 5 }, "run", AbortSignal.abort()))
+    await expect(gateway.execute(await session(), "read_items", "call-cancelled", { limit: 5 }, AbortSignal.abort()))
       .rejects.toMatchObject({ code: "tool_cancelled", retryable: false });
     expect(issue).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();

@@ -5,20 +5,13 @@ import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 
+import { observeToolCall, ToolFailure, type ToolAttempt } from "../tools/attempt.js";
+
 export const githubMcpUrl = "https://api.githubcopilot.com/mcp/x/repos/readonly";
 export const githubAllowedTools = ["search_code", "get_file_contents"] as const;
 export const githubToolNames: readonly string[] = githubAllowedTools.map((name) => `github_${name}`);
 
-export interface GitHubToolCallDetails {
-  toolCallId: string;
-  toolName: string;
-  risk: "read";
-  startedAt: Date;
-  completedAt: Date;
-  durationMs: number;
-  ok: boolean;
-  errorCode?: string;
-}
+export type GitHubToolCallDetails = ToolAttempt;
 
 export interface GitHubToolConnection {
   tools: AnyTool[];
@@ -38,11 +31,7 @@ export interface ConnectGitHubToolsOptions {
 class ResponseTooLargeError extends Error {}
 
 /** The message is the tool result the model reads, so it must never carry upstream error detail. */
-class GitHubToolError extends Error {
-  constructor(readonly code: string, message: string) {
-    super(message);
-  }
-}
+class GitHubToolError extends ToolFailure {}
 
 // Redirects are errors so the token can only ever reach the configured URL.
 // POST bodies are read here so an oversized result is never buffered whole.
@@ -141,46 +130,29 @@ function wrapTool(client: Client, tool: Tool, options: ConnectGitHubToolsOptions
       throw new Error("The model provider did not supply a tool-call ID.");
     }
     const signal = context.abortSignal ?? options.signal;
-    const startedAt = new Date();
-    const start = performance.now();
-    let errorCode: string | undefined;
-    try {
-      const cleaned = withoutNullOptionals(args, inputSchema);
-      if (!validate(cleaned)) {
-        throw new GitHubToolError(
-          "invalid_tool_arguments",
-          "The tool arguments do not match the GitHub tool schema.",
-        );
-      }
-      const result = await client.callTool(
-        { name: tool.name, arguments: cleaned as Record<string, unknown> },
-        undefined,
-        { signal, timeout: options.toolTimeoutMs },
-      );
-      if (result.isError) {
-        throw new GitHubToolError("tool_execution_failed", toolErrorMessage(result.content));
-      }
-      return { data: { content: result.content }, uiEffects: [] };
-    } catch (error) {
-      const failure = classifyFailure(error, signal);
-      errorCode = failure.code;
-      throw failure;
-    } finally {
+    const toolCallId = context.toolCallId;
+    return observeToolCall({ toolCallId, toolName: name, risk: "read" }, (details) => options.onToolCall(details), async () => {
       try {
-        await options.onToolCall({
-          toolCallId: context.toolCallId,
-          toolName: name,
-          risk: "read",
-          startedAt,
-          completedAt: new Date(),
-          durationMs: Math.round(performance.now() - start),
-          ok: errorCode === undefined,
-          ...(errorCode ? { errorCode } : {}),
-        });
-      } catch {
-        // Recording a call must not change its result.
+        const cleaned = withoutNullOptionals(args, inputSchema);
+        if (!validate(cleaned)) {
+          throw new GitHubToolError(
+            "invalid_tool_arguments",
+            "The tool arguments do not match the GitHub tool schema.",
+          );
+        }
+        const result = await client.callTool(
+          { name: tool.name, arguments: cleaned as Record<string, unknown> },
+          undefined,
+          { signal, timeout: options.toolTimeoutMs },
+        );
+        if (result.isError) {
+          throw new GitHubToolError("tool_execution_failed", toolErrorMessage(result.content));
+        }
+        return { data: { content: result.content }, uiEffects: [] };
+      } catch (error) {
+        throw classifyFailure(error, signal);
       }
-    }
+    });
   });
 }
 

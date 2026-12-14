@@ -12,9 +12,11 @@ import type { ServerConfig } from "../config.js";
 import type { CallbackTokenIssuer } from "../security/callback-tokens.js";
 import type { CompiledTool, SessionRecord } from "../sessions.js";
 
-export class ToolGatewayError extends Error {
+import { observeToolCall, ToolFailure, type ToolAttempt } from "./attempt.js";
+
+export class ToolGatewayError extends ToolFailure {
   constructor(
-    readonly code:
+    override readonly code:
       | "invalid_tool_arguments"
       | "invalid_tool_output"
       | "tool_not_found"
@@ -24,7 +26,7 @@ export class ToolGatewayError extends Error {
     message: string,
     readonly retryable = false,
   ) {
-    super(message);
+    super(code, message);
   }
 }
 
@@ -91,19 +93,7 @@ export class ToolGatewayClient {
     >,
     private readonly callbackTokens: CallbackTokenIssuer,
     private readonly fetchImplementation: typeof fetch = fetch,
-    private readonly onComplete?: (details: {
-      sessionId: string;
-      applicationId: string;
-      runId: string;
-      toolCallId: string;
-      toolName: string;
-      risk: string;
-      startedAt: Date;
-      completedAt: Date;
-      durationMs: number;
-      ok: boolean;
-      errorCode?: string;
-    }) => void | Promise<void>,
+    private readonly onComplete?: (details: ToolAttempt) => void | Promise<void>,
   ) {}
 
   async execute(
@@ -111,10 +101,24 @@ export class ToolGatewayClient {
     toolName: string,
     toolCallId: string,
     args: unknown,
-    runId = "unknown",
     signal?: AbortSignal,
   ): Promise<ToolOutputEnvelope> {
     const tool = findTool(session, toolName);
+    return observeToolCall(
+      { toolCallId, toolName, risk: tool.manifest.risk },
+      this.onComplete,
+      () => this.dispatch(session, tool, toolCallId, args, signal),
+    );
+  }
+
+  private async dispatch(
+    session: SessionRecord,
+    tool: CompiledTool,
+    toolCallId: string,
+    args: unknown,
+    signal?: AbortSignal,
+  ): Promise<ToolOutputEnvelope> {
+    const toolName = tool.manifest.name;
     if (!tool.validateInput(args)) {
       throw new ToolGatewayError(
         "invalid_tool_arguments",
@@ -122,8 +126,6 @@ export class ToolGatewayClient {
       );
     }
 
-    const startedAt = performance.now();
-    let errorCode: string | undefined;
     let callbackSignal: AbortSignal | undefined;
     try {
       signal?.throwIfAborted();
@@ -190,7 +192,6 @@ export class ToolGatewayClient {
         : !callbackSignal && signal?.aborted ? signal.reason : undefined;
       if (abortReason !== undefined) {
         const timedOut = abortReason instanceof DOMException && abortReason.name === "TimeoutError";
-        errorCode = timedOut ? "tool_timeout" : "tool_cancelled";
         throw new ToolGatewayError(
           timedOut ? "tool_timeout" : "tool_cancelled",
           timedOut ? "The application tool timed out." : "The tool call was cancelled.",
@@ -198,34 +199,16 @@ export class ToolGatewayClient {
         );
       }
       if (error instanceof ToolGatewayError) {
-        errorCode = error.code;
         throw error;
       }
       if (error instanceof DOMException && error.name === "TimeoutError") {
-        errorCode = "tool_timeout";
         throw new ToolGatewayError("tool_timeout", "The application tool timed out.", true);
       }
-      errorCode = "tool_execution_failed";
       throw new ToolGatewayError(
         "tool_execution_failed",
         "The application could not complete the tool call.",
         true,
       );
-    } finally {
-      const completedAt = new Date();
-      await Promise.resolve(this.onComplete?.({
-        sessionId: session.id,
-        applicationId: session.application.id,
-        runId,
-        toolCallId,
-        toolName,
-        risk: tool.manifest.risk,
-        startedAt: new Date(completedAt.getTime() - (performance.now() - startedAt)),
-        completedAt,
-        durationMs: Math.round(performance.now() - startedAt),
-        ok: errorCode === undefined,
-        ...(errorCode ? { errorCode } : {}),
-      })).catch(() => undefined);
     }
   }
 }
