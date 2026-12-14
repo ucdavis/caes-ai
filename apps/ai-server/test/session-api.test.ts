@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventType } from "@tanstack/ai";
 import { Writable } from "node:stream";
 import * as protocol from "@ucdavis/caes-ai-protocol";
 import { DrizzleQueryError } from "drizzle-orm/errors";
@@ -200,7 +201,7 @@ describe("session API", () => {
     }
   });
 
-  it.each(["unknown metadata", "conflicting names", "provider failure"] as const)(
+  it.each(["unknown metadata", "conflicting names", "provider failure", "error followed by finish"] as const)(
     "records safe diagnostics for %s through the chat API", async (failure) => {
       const logs: string[] = [];
       const store = new NoopOperationalStore();
@@ -210,18 +211,28 @@ describe("session API", () => {
       const app = buildApp({ config, applicationRegistry, operationalStore: store,
         fetchImplementation: callback,
         logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
-        modelProvider: { ...scriptedModelProvider, createAdapter: () => ({ ...original,
-          async *chatStream(options) {
-            if (failure === "provider failure") throw new Error("PRIVATE_PROVIDER_MARKER");
-            for await (const event of original.chatStream(options)) {
-              if (failure === "unknown metadata" && event.type === "TOOL_CALL_START") {
-                yield { ...event, metadata: { PRIVATE_KEY_MARKER: "PRIVATE_VALUE_MARKER" } };
-              } else if (failure === "conflicting names" && event.type === "TOOL_CALL_END") {
-                yield { ...event, toolName: "list_todos", toolCallName: "private_name_marker" };
-              } else yield event;
-            }
-          },
-        }) },
+        modelProvider: { ...scriptedModelProvider,
+          // Inject both events in middleware because the runtime stops reading the adapter on RUN_ERROR.
+          middleware: () => failure === "error followed by finish" ? [{
+            onChunk: (_, chunk) => chunk.type === EventType.RUN_STARTED ? [
+              chunk,
+              { type: EventType.RUN_ERROR, code: "PRIVATE_CODE", message: "PRIVATE_PROVIDER_MARKER" },
+              { type: EventType.RUN_FINISHED, runId: chunk.runId, threadId: chunk.threadId },
+            ] : chunk,
+          }] : [],
+          createAdapter: () => ({ ...original,
+            async *chatStream(options) {
+              if (failure === "provider failure") throw new Error("PRIVATE_PROVIDER_MARKER");
+              for await (const event of original.chatStream(options)) {
+                if (failure === "unknown metadata" && event.type === "TOOL_CALL_START") {
+                  yield { ...event, metadata: { PRIVATE_KEY_MARKER: "PRIVATE_VALUE_MARKER" } };
+                } else if (failure === "conflicting names" && event.type === "TOOL_CALL_END") {
+                  yield { ...event, toolName: "list_todos", toolCallName: "private_name_marker" };
+                } else yield event;
+              }
+            },
+          }),
+        },
       });
       apps.push(app);
       const created = await app.inject({ method: "POST", url: "/v1/sessions",
@@ -240,11 +251,11 @@ describe("session API", () => {
         type: "RUN_ERROR", code: "provider_error", message: "I couldn't finish that response. Please try again.",
       });
       expect(callback).not.toHaveBeenCalled();
-      const errorCode = failure === "provider failure" ? "provider_error" : "stream_protocol_error";
+      const errorCode = failure === "provider failure" || failure === "error followed by finish" ? "provider_error" : "stream_protocol_error";
       expect(finishRun).toHaveBeenCalledWith(expect.objectContaining({ outcome: "error", errorCode }));
       const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
       expect(entries).toEqual(expect.arrayContaining([expect.objectContaining({ providerCode: errorCode,
-        ...(failure === "provider failure" ? {} : {
+        ...(errorCode === "provider_error" ? {} : {
           eventType: failure === "unknown metadata" ? "TOOL_CALL_START" : "TOOL_CALL_END",
           fieldPaths: failure === "unknown metadata" ? ["metadata.<unknown>"] : ["toolName", "toolCallName"],
         }),
