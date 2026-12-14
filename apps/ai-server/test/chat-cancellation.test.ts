@@ -1,4 +1,5 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
+import { Writable } from "node:stream";
 
 import { EventType, type AnyTextAdapter } from "@tanstack/ai";
 import { chatStreamEventSchema, type ChatRequestEnvelope, type SessionCreationResponse } from "@ucdavis/caes-ai-protocol";
@@ -305,7 +306,10 @@ describe("chat cancellation over HTTP", () => {
     try {
       const starting = gate();
       const releaseStart = gate();
-      const test = await fixture("read");
+      const logs: string[] = [];
+      const test = await fixture("read", {
+        logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
+      });
       if (fails) test.store.finishRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
       test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
       const { client, completed } = test.start();
@@ -316,6 +320,11 @@ describe("chat cancellation over HTTP", () => {
       await vi.waitFor(() => expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "cancelled", errorCode: "run_cancelled" })));
       expect(test.store.recordToolCall).not.toHaveBeenCalled();
       await completed;
+      const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
+      expect(entries.filter(entry => entry.msg === "Chat run completed")).toEqual([
+        expect.objectContaining({ runId: "run-work", outcome: "cancelled", durationMs: expect.any(Number) }),
+      ]);
+      expect(logs.join("")).not.toContain("PRIVATE_METADATA");
       expect(await meter.points("caes_ai.chat.active_streams")).toEqual([]);
     } finally {
       await meter.close();
@@ -343,10 +352,12 @@ describe("chat cancellation over HTTP", () => {
     await completed;
   });
 
-  it.each([false, true])("keeps stream and callback successful with metadata failure=%s", async (fails) => {
+  it.each(["none", "start", "finish", "both"])("keeps stream and callback successful with metadata failure=%s", async (failure) => {
     const test = await fixture("read", { fetchImplementation: async () => new Response(resultBody) });
-    if (fails) {
+    if (failure === "start" || failure === "both") {
       test.store.startRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
+    }
+    if (failure === "finish" || failure === "both") {
       test.store.finishRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
     }
     const response = await test.start().completed;
