@@ -1,4 +1,5 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
+import { Writable } from "node:stream";
 
 import { EventType, type AnyTextAdapter } from "@tanstack/ai";
 import { chatStreamEventSchema, type ChatRequestEnvelope, type SessionCreationResponse } from "@ucdavis/caes-ai-protocol";
@@ -300,12 +301,16 @@ describe("chat cancellation over HTTP", () => {
     await completed;
   });
 
-  it("finishes a cancelled run when persistence outlasts the connection", async () => {
+  it.each([false, true])("finishes a disconnected run after delayed start with finish failure=%s", async (fails) => {
     const meter = collectMetrics();
     try {
       const starting = gate();
       const releaseStart = gate();
-      const test = await fixture("read");
+      const logs: string[] = [];
+      const test = await fixture("read", {
+        logger: { stream: new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } }) },
+      });
+      if (fails) test.store.finishRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
       test.store.startRun.mockImplementation(async () => { starting.resolve(); await releaseStart.promise; });
       const { client, completed } = test.start();
       await starting.promise;
@@ -315,6 +320,11 @@ describe("chat cancellation over HTTP", () => {
       await vi.waitFor(() => expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "cancelled", errorCode: "run_cancelled" })));
       expect(test.store.recordToolCall).not.toHaveBeenCalled();
       await completed;
+      const entries = logs.join("").trim().split("\n").map(line => JSON.parse(line));
+      expect(entries.filter(entry => entry.msg === "Chat run completed")).toEqual([
+        expect.objectContaining({ runId: "run-work", outcome: "cancelled", durationMs: expect.any(Number) }),
+      ]);
+      expect(logs.join("")).not.toContain("PRIVATE_METADATA");
       expect(await meter.points("caes_ai.chat.active_streams")).toEqual([]);
     } finally {
       await meter.close();
@@ -342,10 +352,18 @@ describe("chat cancellation over HTTP", () => {
     await completed;
   });
 
-  it("keeps normal stream and callback completion successful", async () => {
+  it.each(["none", "start", "finish", "both"])("keeps stream and callback successful with metadata failure=%s", async (failure) => {
     const test = await fixture("read", { fetchImplementation: async () => new Response(resultBody) });
-    const { completed } = test.start();
-    expect(await completed).toContain('"type":"RUN_FINISHED"');
+    if (failure === "start" || failure === "both") {
+      test.store.startRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
+    }
+    if (failure === "finish" || failure === "both") {
+      test.store.finishRun.mockRejectedValueOnce(new Error("PRIVATE_METADATA"));
+    }
+    const response = await test.start().completed;
+    expect(response).toContain('"type":"RUN_FINISHED"');
+    expect(response).not.toMatch(/PRIVATE_METADATA|RUN_ERROR/);
+    expect(test.store.finishRun.mock.calls[0]![0].id).toBe(test.store.startRun.mock.calls[0]![0].id);
     expect(test.store.finishRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "complete" }));
     expect(test.store.recordToolCall).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "complete" }));
     expect(test.store.finishRun.mock.calls[0]![0].errorCode).toBeUndefined();

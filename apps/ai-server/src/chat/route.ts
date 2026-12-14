@@ -7,7 +7,6 @@ import { metrics } from "@opentelemetry/api";
 import {
   chat,
   chatParamsFromRequestBody,
-  EventType,
   toServerSentEventsResponse,
   type AnyTool,
   type StreamChunk,
@@ -21,8 +20,8 @@ import {
   type ReasoningEffort,
   type ChatRequestEnvelope,
 } from "@ucdavis/caes-ai-protocol";
-import type { FastifyBaseLogger, FastifyInstance } from "fastify";
-import { ChatStreamProtocolError, publicRunError, toChatWireEvent } from "./wire-events.js";
+import type { FastifyInstance } from "fastify";
+import { startChatRun } from "./run.js";
 
 import { databaseFailure } from "../database/diagnostics.js";
 import type { ApplicationRegistry } from "../applications/registry.js";
@@ -38,7 +37,6 @@ import {
 import type { ToolAttempt } from "../tools/attempt.js";
 import { ToolGatewayClient } from "../tools/gateway.js";
 import {
-  normalizeTokenUsage,
   retryProviderStream,
   type ModelProvider,
 } from "../providers/model-provider.js";
@@ -105,112 +103,6 @@ function requestedEffort(forwardedProps: Record<string, unknown>): ReasoningEffo
     );
   }
   return parsed.data;
-}
-
-async function* observe(
-  stream: AsyncIterable<StreamChunk>,
-  details: {
-    log: FastifyBaseLogger;
-    applicationId: string;
-    sessionId: string;
-    runId: string;
-    provider: string;
-    transport: string;
-    model: string;
-    reasoningEffort: ReasoningEffort;
-    startedAt: number;
-    operationalRunId: string;
-    operationalStore: OperationalStore;
-    signal: AbortSignal;
-  },
-): AsyncIterable<StreamChunk> {
-  let usage: ReturnType<typeof normalizeTokenUsage> | undefined;
-  let outcome = "complete";
-  let errorCode: string | undefined;
-  try {
-    for await (const raw of stream) {
-      if (details.signal.aborted) return;
-      const chunk = toChatWireEvent(raw);
-      if (!chunk) continue;
-      if (chunk.type === EventType.RUN_ERROR) {
-        outcome = "error";
-        errorCode = "provider_error";
-        details.log.warn(
-          {
-            applicationId: details.applicationId,
-            sessionId: details.sessionId,
-            runId: details.runId,
-            model: details.model,
-            provider: details.provider,
-            transport: details.transport,
-            providerCode: errorCode,
-          },
-          "Chat provider run failed",
-        );
-        yield chunk;
-        return;
-      }
-      if (chunk.type === EventType.RUN_FINISHED) {
-        usage = normalizeTokenUsage(chunk.usage);
-        outcome = chunk.outcome?.type ?? "complete";
-      }
-      yield chunk;
-    }
-  } catch (error) {
-    if (details.signal.aborted) return;
-    outcome = "error";
-    errorCode = error instanceof ChatStreamProtocolError ? "stream_protocol_error" : "provider_error";
-    details.log.warn(
-      {
-        applicationId: details.applicationId,
-        sessionId: details.sessionId,
-        runId: details.runId,
-        model: details.model,
-        provider: details.provider,
-        transport: details.transport,
-        providerCode: errorCode,
-        ...(error instanceof ChatStreamProtocolError ? {
-          eventType: error.eventType,
-          fieldPaths: error.fieldPaths,
-        } : {}),
-      },
-      error instanceof ChatStreamProtocolError ? "Chat stream contract failed" : "Chat provider stream failed",
-    );
-    yield publicRunError();
-  } finally {
-    if (details.signal.aborted) {
-      outcome = "cancelled";
-      errorCode = "run_cancelled";
-    }
-    const durationMs = Math.round(performance.now() - details.startedAt);
-    details.log.info(
-      {
-        applicationId: details.applicationId,
-        sessionId: details.sessionId,
-        runId: details.runId,
-        provider: details.provider,
-        transport: details.transport,
-        model: details.model,
-        reasoningEffort: details.reasoningEffort,
-        durationMs,
-        usage,
-        outcome,
-      },
-      "Chat run completed",
-    );
-    try {
-      await details.operationalStore.finishRun({
-        id: details.operationalRunId,
-        outcome,
-        ...(errorCode ? { errorCode } : {}),
-        durationMs,
-        ...(usage ? { usage } : {}),
-        completedAt: new Date(),
-      });
-    } catch (error) {
-      details.log.warn({ errorCode: "run_metadata_failed", ...databaseFailure("runs.finish", error) }, "Chat run metadata could not be persisted");
-    }
-  }
 }
 
 // Connecting when iterated means a stream that never starts never opens a connection.
@@ -313,40 +205,6 @@ export function registerChatRoute(
       });
       if (reply.raw.destroyed) abortController.abort();
 
-      const startedAt = performance.now();
-      const startedAtDate = new Date();
-      const operationalRunId = randomUUID();
-      try {
-        await operationalStore.startRun({
-          id: operationalRunId,
-          applicationId: session.application.id,
-          sessionId: session.id,
-          clientRunId: params.runId,
-          threadId: params.threadId,
-          provider: modelProvider.name,
-          transport: modelProvider.transport,
-          model: session.modelPolicy.model,
-          reasoningEffort: effort,
-          startedAt: startedAtDate,
-        });
-      } catch (error) {
-        request.log.warn({ errorCode: "run_metadata_failed", ...databaseFailure("runs.start", error) }, "Chat run metadata could not be started");
-      }
-      // The SSE iterator is lazy and will never start if persistence outlasts the connection.
-      if (abortController.signal.aborted) {
-        try {
-          await operationalStore.finishRun({
-            id: operationalRunId,
-            outcome: "cancelled",
-            errorCode: "run_cancelled",
-            durationMs: Math.round(performance.now() - startedAt),
-            completedAt: new Date(),
-          });
-        } catch (error) {
-          request.log.warn({ errorCode: "run_metadata_failed", ...databaseFailure("runs.finish", error) }, "Chat run metadata could not be persisted");
-        }
-        return reply.send();
-      }
       const runState: ToolRunState = {
         mutationStarted: false,
       };
@@ -425,21 +283,20 @@ export function registerChatRoute(
           }, "Retrying model provider before output"),
         },
       ));
+      const run = await startChatRun(stream, {
+        applicationId: session.application.id,
+        sessionId: session.id,
+        clientRunId: params.runId,
+        threadId: params.threadId,
+        provider: modelProvider.name,
+        transport: modelProvider.transport,
+        model: session.modelPolicy.model,
+        reasoningEffort: effort,
+      }, operationalStore, request.log, abortController.signal);
+      if (!run) return reply.send();
+
       const response = toServerSentEventsResponse(
-        observe(stream, {
-          log: request.log,
-          applicationId: session.application.id,
-          sessionId: session.id,
-          runId: params.runId,
-          provider: modelProvider.name,
-          transport: modelProvider.transport,
-          model: session.modelPolicy.model,
-          reasoningEffort: effort,
-          startedAt,
-          operationalRunId,
-          operationalStore,
-          signal: abortController.signal,
-        }),
+        run,
         {
           abortController,
           headers: {
