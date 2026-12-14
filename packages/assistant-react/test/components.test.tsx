@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -541,6 +541,48 @@ describe("assistant components", () => {
 
     expect(await screen.findByText("Done.")).toBeVisible();
     expect(document.querySelector('details[aria-label="Tool github_search_code"]')).not.toBeNull();
+  });
+
+  it("reports session setup failures and allows a retry", async () => {
+    const failure = new Error("Session unavailable");
+    const createSession = vi.fn(async () => testSession).mockRejectedValueOnce(failure);
+    const request = vi.fn(async () => response("Done."));
+    const client = createAssistantClient({ createSession, fetchImplementation: request });
+    let assistant!: ReturnType<typeof useAssistant>;
+    function Control() { assistant = useAssistant(); return null; }
+    render(<AssistantProvider client={client} createSession={createSession} chooseReasoningEffort={() => "medium"}>
+      <Control />
+    </AssistantProvider>);
+
+    await act(async () => { await expect(assistant.send("Compare")).rejects.toBe(failure); });
+    expect(assistant.sessionError).toBe(failure);
+    expect(request).not.toHaveBeenCalled();
+    await act(async () => { await assistant.send("Retry"); });
+    expect(assistant.sessionError).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a pending send when reset starts a new conversation", async () => {
+    const pending = Promise.withResolvers<AssistantSession>();
+    const createSession = () => pending.promise;
+    const request = vi.fn(async () => response("Done."));
+    const client = createAssistantClient({ createSession, fetchImplementation: request });
+    const choose = vi.fn(() => "medium" as const);
+    let assistant!: ReturnType<typeof useAssistant>;
+    function Control() { assistant = useAssistant(); return null; }
+    render(<AssistantProvider client={client} createSession={createSession} chooseReasoningEffort={choose}>
+      <Control />
+    </AssistantProvider>);
+
+    await act(async () => {
+      const stale = assistant.send("Old message");
+      assistant.reset();
+      const current = assistant.send("New message");
+      pending.resolve(testSession);
+      await Promise.all([stale, current]);
+    });
+    expect(choose).toHaveBeenCalledExactlyOnceWith("New message", testSession.modelPolicy);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("chooses effort on the first send without a mounted panel", async () => {

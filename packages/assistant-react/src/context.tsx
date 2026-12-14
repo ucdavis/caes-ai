@@ -245,23 +245,32 @@ export function AssistantProvider({
     setOpen(true);
   }, []);
 
+  // Claim the send before session setup, while the chat runtime still reports idle.
+  const activeSend = useRef<symbol | undefined>(undefined);
   const send = useCallback(
     async (message: string) => {
-      if (chat.isLoading) return;
       const content = message.trim();
-      if (!content) return;
-      const policy = chooseReasoningEffort || nextEffort === "medium"
-        ? (await assistantClient.ensureSession()).modelPolicy
-        : undefined;
-      const choice = chooseReasoningEffort && policy
-        ? chooseReasoningEffort(content, policy)
-        : nextEffort === "medium" ? "medium" : undefined;
-      turnEffort.current = choice && choice !== policy?.defaultReasoningEffort &&
-        policy?.allowedReasoningEfforts.includes(choice) ? choice : undefined;
-      setNextEffort("default");
-      await chat.sendMessage(content);
+      if (!content || chat.isLoading || activeSend.current) return;
+      const sendId = Symbol();
+      activeSend.current = sendId;
+      try {
+        const policy = chooseReasoningEffort || nextEffort === "medium"
+          ? (await ensureSession()).modelPolicy
+          : undefined;
+        // Reset may have cleared this send or allowed a new one to take its place.
+        if (activeSend.current !== sendId) return;
+        const choice = chooseReasoningEffort && policy
+          ? chooseReasoningEffort(content, policy)
+          : nextEffort === "medium" ? "medium" : undefined;
+        turnEffort.current = choice && choice !== policy?.defaultReasoningEffort &&
+          policy?.allowedReasoningEfforts.includes(choice) ? choice : undefined;
+        setNextEffort("default");
+        await chat.sendMessage(content);
+      } finally {
+        if (activeSend.current === sendId) activeSend.current = undefined;
+      }
     },
-    [assistantClient, chat, chooseReasoningEffort, nextEffort],
+    [chat, chooseReasoningEffort, ensureSession, nextEffort],
   );
 
   const approvals = useMemo<ApprovalView[]>(
@@ -316,6 +325,7 @@ export function AssistantProvider({
       send,
       stop: chat.stop,
       reset: () => {
+        activeSend.current = undefined;
         turnEffort.current = undefined;
         setNextEffort("default");
         processedEffects.current.clear();
@@ -353,7 +363,8 @@ export function useComposerSubmit() {
     if (assistant.isLoading) return;
     const message = assistant.draft;
     assistant.setDraft("");
-    void assistant.send(message);
+    // Session and chat errors are displayed by the panel.
+    void assistant.send(message).catch(() => undefined);
   };
   return {
     assistant,
