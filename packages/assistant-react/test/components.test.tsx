@@ -562,7 +562,7 @@ describe("assistant components", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it("discards a pending send when reset starts a new conversation", async () => {
+  it.each(["stop", "reset"] as const)("discards a pending send after %s and allows a new send", async (action) => {
     const pending = Promise.withResolvers<AssistantSession>();
     const createSession = () => pending.promise;
     const request = vi.fn(async () => response("Done."));
@@ -576,7 +576,7 @@ describe("assistant components", () => {
 
     await act(async () => {
       const stale = assistant.send("Old message");
-      assistant.reset();
+      assistant[action]();
       const current = assistant.send("New message");
       pending.resolve(testSession);
       await Promise.all([stale, current]);
