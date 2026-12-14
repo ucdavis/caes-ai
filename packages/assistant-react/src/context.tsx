@@ -257,7 +257,7 @@ export function AssistantProvider({
         const policy = chooseReasoningEffort || nextEffort === "medium"
           ? (await ensureSession()).modelPolicy
           : undefined;
-        // Reset may have cleared this send or allowed a new one to take its place.
+        // Stop or reset may have cleared this send or allowed a new one to take its place.
         if (activeSend.current !== sendId) return;
         const choice = chooseReasoningEffort && policy
           ? chooseReasoningEffort(content, policy)
@@ -323,7 +323,10 @@ export function AssistantProvider({
       draft,
       setDraft,
       send,
-      stop: chat.stop,
+      stop: () => {
+        activeSend.current = undefined;
+        chat.stop();
+      },
       reset: () => {
         activeSend.current = undefined;
         turnEffort.current = undefined;
