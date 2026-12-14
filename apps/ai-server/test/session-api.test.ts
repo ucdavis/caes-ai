@@ -536,10 +536,16 @@ describe("session API", () => {
     const validData = { items: [] };
 
     async function denyAccessToB() {
+      const enabled = vi.spyOn(applicationRegistry, "isApplicationEnabled").mockClear();
       expect((await continueChat(app, { ...b, accessToken: "wrong" }, validData)).statusCode).toBe(401);
       expect((await continueChat(app, b, validData, { origin: "http://localhost:5173" })).statusCode).toBe(403);
-      vi.spyOn(applicationRegistry, "isApplicationEnabled").mockResolvedValueOnce(false);
+      expect(enabled).not.toHaveBeenCalled();
+      enabled.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("PRIVATE_REGISTRY_DETAIL"));
       expect((await continueChat(app, b, validData)).statusCode).toBe(401);
+      const unavailable = await continueChat(app, b, validData);
+      expect(unavailable.statusCode).toBe(503);
+      expect(unavailable.json().error).toMatchObject({ code: "application_registry_unavailable", retryable: true });
+      expect(unavailable.body + logs.join("")).not.toContain("PRIVATE_REGISTRY_DETAIL");
     }
 
     expect((await continueChat(app, a, validData)).statusCode).toBe(200);
