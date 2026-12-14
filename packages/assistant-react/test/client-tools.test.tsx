@@ -76,7 +76,11 @@ describe("client tool validation through the central HTTP and React boundaries",
     const rendered = render(<AssistantProvider eager chooseReasoningEffort={choose} client={client} createSession={createSession} clientTools={[{ name: "set_filter", execute }]}><Control /></AssistantProvider>);
     try {
       await waitFor(() => expect(assistant.session).toBeDefined());
-      await act(async () => { await assistant.send("Set the filter"); });
+      await act(async () => {
+        const first = assistant.send("Set the filter");
+        const overlapping = assistant.send("What is active?");
+        await Promise.all([first, overlapping]);
+      });
       const valid = shouldExecute && result.applied === true;
       await waitFor(() => {
         if (valid) expect(modelResults.length).toBeGreaterThan(0);
