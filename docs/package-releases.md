@@ -9,7 +9,8 @@ dispatch uploads packages.
 
 Run `npm run release:status` from the repository root. It compares the three
 checked-in versions with both public npm `beta` tags and the most recent NuGet
-beta, then reports pending changesets and the next version when aligned.
+beta. When the versions match and changesets are pending, it shows the
+version planned by Changesets. A major change can advance the version prefix.
 A prepared version can be ahead of the registries until someone publishes it.
 If the registries disagree, check the last publishing run before preparing
 another release.
@@ -32,7 +33,8 @@ are peers of the React assistant.
    the PR description. Keep Changesets in beta mode.
 2. Run `npm run release:status`. Pass the suggested version explicitly, for
    example `npm run release:version -- 0.2.0-beta.3`. This command requires
-   access to both public registries. It checks the previous release, consumes
+   access to both public registries and a local `main` branch. It checks the
+   previous release and the planned version before editing files, consumes
    pending changesets, synchronizes npm and NuGet, and refreshes the lockfile.
 3. Review both changelogs, workspace dependencies, SDK project and lockfile.
    Run [the full check with isolated PostgreSQL](../README.md) and test the
@@ -49,6 +51,18 @@ npm run release:verify -- --local
 
 4. Open one PR with the version, consumer-visible changes, compatibility
    guidance and test results. Review and merge before publishing.
+
+### If the lockfile refresh fails
+
+The package versions and changelogs have already advanced. Fix the npm error
+and retry just the lockfile refresh from the repository root.
+
+```sh
+npm install --package-lock-only --ignore-scripts --no-audit
+```
+
+Review the lockfile and resume at step 3. Running the version command again
+will stop because the prepared beta has not been published.
 
 ## Publish and verify
 
