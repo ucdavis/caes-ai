@@ -1,22 +1,11 @@
 # Changesets
 
-Changesets records release notes and requested version bumps for the publishable
-JavaScript packages, `@ucdavis/caes-ai-protocol` and
-`@ucdavis/caes-ai-assistant-react`. Each pending Markdown file names the affected
-packages and a `patch`, `minor` or `major` bump, followed by a human-readable note.
-The generated filenames are just identifiers.
+Run `npm run changeset` with a public npm package change. Select the affected
+package and describe the impact on consumers. The two npm packages form a fixed
+group, so a change to either advances both. For an SDK-only release, add a patch
+note to the protocol package explaining that its version follows the SDK and
+describe the SDK change in the release PR. Server-only changes need no note.
 
-Run these commands from the repository root:
-
-- `npm run changeset` creates a release note to commit with a package change.
-- `npm run release:version` consumes pending notes, updates package versions and internal dependency ranges, and writes changelogs.
-- `npm run release:publish` publishes the prepared npm artifacts from the GitHub Actions workflow on `main`. It requires beta versions, sets the `beta` tag explicitly, and skips an existing version only when its tarball integrity matches.
-
-CI only builds, tests and packs packages. It does not run either release command.
-The private applications are excluded by `config.json`; NuGet versioning remains in
-the .NET project file. Changesets uses the same npm workspaces as the rest of the repository.
-
-The repository is in Changesets prerelease mode with the `beta` tag. Pending
-changesets produce versions such as `0.2.0-beta.0`; leave this mode enabled during
-the beta. See [package releases](../docs/package-releases.md) for registry setup,
-the first publish, and the manual trusted-publishing workflow.
+Leave prerelease mode enabled during beta. The [release guide](../docs/package-releases.md)
+covers checking registry status, preparing all three versions and publishing
+manually. Use the repository prep command so NuGet and the lockfile stay in sync.

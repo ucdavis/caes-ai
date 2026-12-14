@@ -246,18 +246,11 @@ npm and NuGet artifacts without publishing. `npm run test:e2e` is separate, star
 demo when needed and uses a live provider credential. See
 [manual-test.md](docs/manual-test.md) for that check.
 
-Publishable JavaScript package changes use [Changesets](.changeset/README.md) to record release notes and requested version bumps:
-
-```bash
-npm run changeset
-npm run release:version
-```
-
-Versioning and publishing remain separate, explicit operations. `@tanstack/ai`, `@tanstack/ai-react`, React, and React DOM are peers of the React package rather than bundled framework copies.
-
-See [package releases](docs/package-releases.md) for the current beta version,
-installation, registry setup and the manual publishing workflow. Publishing these
-libraries does not deploy the central server.
+Use `npm run changeset` to record public package changes. Run
+`npm run release:status` to compare the checked-in beta with npm and NuGet.
+The [package release guide](docs/package-releases.md) covers preparing a
+coordinated release PR, manually publishing it and verifying fresh installs.
+Publishing packages does not deploy the central server.
 
 ## Azure deployment
 

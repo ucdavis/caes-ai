@@ -11,3 +11,11 @@ Run `npm run check` before handing off changes. Set `CAES_AI_TEST_DATABASE_URL` 
 Use `npm run dev` for native development and `docker compose up --build` for the containerized demonstration. These commands intentionally provision the Todo demo and require local configuration. Keep them separate from verification.
 
 The alpha snapshot and beta scope are recorded in `docs/beta-milestone.md`. Keep the deferred approval, Markdown-image, quota and shutdown work deferred unless the task explicitly changes that scope.
+
+## Package releases
+
+Include a [changeset](.changeset/README.md) for public npm package changes.
+Follow the [release guide](docs/package-releases.md) for coordinated betas.
+Use `npm run release:status` and `npm run release:version -- <next-beta>`.
+Keep publication separate from release preparation. Dispatch the manual
+publishing workflow only when explicitly asked to publish.

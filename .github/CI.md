@@ -16,7 +16,9 @@ or demo bootstrap is needed. See the [test overview](../tests/README.md) for det
 dispatched workflow restricted to `main`. It calls the same CI workflow before
 publishing, checks the requested beta version, retains package artifacts, and uses
 registry trusted publishing in the `package-publishing` environment. npm and NuGet
-can be selected separately. See [registry setup](../docs/package-releases.md).
+can be selected separately for recovery. The read-only verification job checks
+the published versions and installs all three packages in fresh projects.
+See the [release guide](../docs/package-releases.md).
 
 CI also compiles the Azure Bicep templates and runs **Verify the App Service package
 against PostgreSQL**. That check unpacks the server ZIP, starts its production

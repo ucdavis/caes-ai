@@ -1,5 +1,13 @@
 # @ucdavis/caes-ai-assistant-react
 
+## 0.2.0-beta.3
+
+### Patch Changes
+
+- eb8cb0e: Let applications choose reasoning effort once per message, including tool continuations. Remove the reasoning selector and make Developer details opt-in.
+- Updated dependencies
+  - @ucdavis/caes-ai-protocol@0.2.0-beta.3
+
 ## 0.2.0-beta.2
 
 ### Patch Changes
